@@ -40,6 +40,7 @@ namespace PlanetFreeze
         public string BlockedPools = "";   // pools blocked, not waking (model G)
         public int RestoredFromFile;
         public int QuickTried, QuickFailed;
+        public int MaxTicksMult = 1, NoisyFreezes;   // 1.3.2
         public string LastQuickFail;
         public int EntityCount, InserterCount;
         public int WindowTicks, FailStreak;        // current window length (adaptive) and failed comparisons in a row
@@ -128,7 +129,7 @@ namespace PlanetFreeze
             foreach (char v in ShadowVariantList)
             {
                 var prod = new Dictionary<int, double[]>(); var flow = new Dictionary<int, double[]>();
-                double mh = 0, rh = 0, mq = 0, rq = 0, lv = 0, act = 0; long lmax = 0, ls = 0, ticks = 0; var wakes = new int[10];
+                double mh = 0, rh = 0, mq = 0, rq = 0, lv = 0, act = 0; long lmax = 0, ls = 0, ticks = 0; var wakes = new int[WakeReasons.Count];
                 var worst = new List<KeyValuePair<double, string>>();
                 var pmP = new double[perMin.Length, 2]; var pmC = new double[perMin.Length, 2]; double hashM = 0, hashR = 0, adaptSum = 0;
                 long bigT = 0, bigDown = 0; var bigLines = new List<string>(); var dysonLines = new List<string>();
@@ -154,7 +155,7 @@ namespace PlanetFreeze
                     if (ins >= ReportBigSorters)
                     {
                         bigT += a.Ticks; bigDown += a.DownTicks;
-                        int wsum = 0; for (int i = 0; i < 10; i++) wsum += a.Wakes[i];
+                        int wsum = 0; for (int i = 0; i < WakeReasons.Count; i++) wsum += a.Wakes[i];
                         bigLines.Add($"{m.factory?.planetId} {SafeName(m.factory)} ({ins} sorters): would-be wakes {wsum}"
                             + (wsum > 0 ? " (" + string.Join(" ", Enum.GetValues(typeof(WakeReason)).Cast<WakeReason>().Where(r => a.Wakes[(int)r] > 0).Select(r => r + "=" + a.Wakes[(int)r])) + ")" : "")
                             + $", would-be frozen {(a.Ticks > 0 ? 1 - (double)a.DownTicks / a.Ticks : 0):0.###}" + (v == 'F' ? $", mean a {a.AdaptSum / a.Ticks:0.###}" : "")
@@ -163,7 +164,7 @@ namespace PlanetFreeze
                     }
                     if (a.DysonChecks > 0 && a.Wakes[(int)WakeReason.Dyson] > 0)
                         dysonLines.Add($"{m.factory?.planetId} {SafeName(m.factory)}: Dyson {a.Wakes[(int)WakeReason.Dyson]} in {a.DysonChecks} checks, response seen {a.CoefMin:0.####}..{a.CoefMax:0.####}, reference now {a.CoefRef:0.####}" + (a.LastWake.StartsWith("Dyson") ? $", last {a.LastWake}" : ""));
-                    for (int i = 0; i < 10; i++) wakes[i] += a.Wakes[i];
+                    for (int i = 0; i < WakeReasons.Count; i++) wakes[i] += a.Wakes[i];
                     // the planet's worst item: statistics production and station flow with at least 1 % of its largest
                     double big = 0; foreach (var x in a.RealProd.Values) big = Math.Max(big, Math.Abs(x)); foreach (var x in a.RealFlow.Values) big = Math.Max(big, Math.Abs(x));
                     double wErr = 0; string wTxt = "";
@@ -378,7 +379,9 @@ namespace PlanetFreeze
                 case "balanceabspermin": o.BalanceAbsPerMin = value; break;
                 case "balancegate": o.BalanceGate = value != 0; break;
                 case "launchers": o.Launchers = value != 0; break;
-                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate)");
+                case "maxticksbackoff": o.MaxTicksBackoff = (int)value; break;
+                case "noisyreltol": o.NoisyRelTol = value; break;
+                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate, MaxTicksBackoff, NoisyRelTol)");
             }
             Configure(Mode, PlanetsText, o);
             SyncConfig();
@@ -395,7 +398,7 @@ namespace PlanetFreeze
             $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} Launchers={Options.Launchers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +
             $"AdaptStep={Options.AdaptStep.ToString(CultureInfo.InvariantCulture)} AdaptTicks={Options.AdaptTicks} AdaptMax={Options.AdaptMax.ToString(CultureInfo.InvariantCulture)} AdaptWakeLow={Options.AdaptWakeLow.ToString(CultureInfo.InvariantCulture)} " +
-            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MineEveryTicks={MineEveryTicks} Shadow={Shadow}";
+            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MaxTicksBackoff={Options.MaxTicksBackoff} NoisyRelTol={Options.NoisyRelTol.ToString(CultureInfo.InvariantCulture)} MineEveryTicks={MineEveryTicks} Shadow={Shadow} KeepCombatAwake={FreezeCombat.Enabled} CombatHoldTicks={FreezeCombat.HoldTicks}";
 
         static void SyncConfig()
         {
@@ -448,6 +451,7 @@ namespace PlanetFreeze
                     ModeSince = m.ModeSince,
                     Freezes = m.Freezes, MeasureRestarts = m.MeasureRestarts, QuickFreezes = m.QuickFreezes,
                     QuickTried = m.QuickTried, QuickFailed = m.QuickFailed, LastQuickFail = m.LastQuickFail,
+                    MaxTicksMult = m.MaxTicksMult, NoisyFreezes = m.NoisyFreezes,
                     HasReceivers = m.HasReceivers, RestoredFromFile = m.RestoredFromFile,
                     HasEjectors = m.HasEjectors, HasSilos = m.HasSilos, SailsReplayed = m.SailsReplayed, RocketsReplayed = m.RocketsReplayed,
                     LastWake = m.LastWake,
@@ -584,7 +588,7 @@ namespace PlanetFreeze
             foreach (var i in diag)
             {
                 if (i.Mode == "Frozen") frozen++; else if (i.Mode == "Measuring") measuring++; else normal++;
-                sb.Append($"[{i.FactoryIndex}] {i.PlanetId} {i.PlanetName}: {i.Mode} since {i.ModeSince}; ticks N/M/F {i.TicksNormal}/{i.TicksMeasuring}/{i.TicksFrozen}; freezes {i.Freezes} (quick {i.QuickFreezes} of {i.QuickTried} tried, {i.QuickFailed} refused" + (i.QuickFailed > 0 ? $": {i.LastQuickFail}" : "") + $"), restarts {i.MeasureRestarts}; wakes");
+                sb.Append($"[{i.FactoryIndex}] {i.PlanetId} {i.PlanetName}: {i.Mode} since {i.ModeSince}; ticks N/M/F {i.TicksNormal}/{i.TicksMeasuring}/{i.TicksFrozen}; freezes {i.Freezes} (quick {i.QuickFreezes} of {i.QuickTried} tried, {i.QuickFailed} refused" + (i.QuickFailed > 0 ? $": {i.LastQuickFail}" : "") + $")" + (i.NoisyFreezes > 0 ? $", noisy {i.NoisyFreezes}" : "") + (i.MaxTicksMult > 1 ? $", next re-measure x{i.MaxTicksMult}" : "") + $", restarts {i.MeasureRestarts}; wakes");
                 foreach (var w in i.Wakes) if (w.Value > 0) sb.Append($" {w.Key}={w.Value}");
                 if (!string.IsNullOrEmpty(i.LastWake)) sb.Append($" (last {i.LastWake})");
                 sb.Append($"; entities {i.EntityCount}, sorters {i.InserterCount}");

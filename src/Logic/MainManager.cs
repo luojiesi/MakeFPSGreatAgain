@@ -87,7 +87,7 @@ namespace PlanetFreeze
             PlanetFactory[] factories = GameMain.data.factories;
             int localFactoryId = GameMain.localPlanet?.factory?.index ?? -1; // unexplored planet may not have factory on it
             bool freezeOn = FreezeManager.Mode != FreezeMode.Off; // PlanetFreeze fork
-            if (freezeOn) FreezeManager.UpdateHistorySignature();
+            if (freezeOn) { FreezeManager.UpdateHistorySignature(); FreezeCombat.Tick(time); }
             if (FreezeState.LoadPending)
             {
                 if (freezeOn && GameMain.data.factoryCount == Factories.Count) FreezeState.RestorePending(time); // first tick after a load

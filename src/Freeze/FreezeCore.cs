@@ -15,7 +15,9 @@ namespace PlanetFreeze
     public enum FactoryMode { Normal, Measuring, Frozen, Shadow }
 
     /// <summary>Why a frozen factory went back to Measuring (or to Normal).</summary>
-    public enum WakeReason { Bounds = 0, Regime = 1, Local = 2, Layout = 3, Tech = 4, MaxTicks = 5, Config = 6, Throttle = 7, Dyson = 8, Bank = 9 }
+    public enum WakeReason { Bounds = 0, Regime = 1, Local = 2, Layout = 3, Tech = 4, MaxTicks = 5, Config = 6, Throttle = 7, Dyson = 8, Bank = 9, Combat = 10 }
+
+    public static class WakeReasons { public const int Count = 11; }
 
     public sealed class FreezeOptions
     {
@@ -55,6 +57,13 @@ namespace PlanetFreeze
         // 1.2.0: factories with EM-rail ejectors / vertical launching silos may freeze; their measured launches (sails per
         // swarm orbit, rockets) are replayed straight into the swarm / sphere (FreezeLaunch.cs)
         public bool Launchers = false;
+        // 1.3.2: a frozen factory whose quick refreeze after a MaxTicks wake agreed waits twice as long for the next one,
+        // up to this x MaxTicks (1 = off: every MaxTicks; any freeze that is not a quick refreeze goes back to x1)
+        public int MaxTicksBackoff = 1;
+        // 1.3.2: windows that disagree at the longest window (MaxWindowMult) but agree within this, are steady (mass
+        // balance) and not rising: frozen on their average ("noisy" planets: lumpy ship deliveries, proliferator swings).
+        // 0 = off. Its quick refreeze uses the same tolerance.
+        public double NoisyRelTol = 0;
 
         public FreezeOptions Clone() => (FreezeOptions)MemberwiseClone();
 
@@ -86,6 +95,9 @@ namespace PlanetFreeze
             if (BalanceAbsPerMin < 0) BalanceAbsPerMin = 0;
             if (UnstableN > 1 && UnstableN % 2 == 0) UnstableN++;   // odd: timei & 3 (lab output) then reaches every class
             if (MaxTicks < WindowTicks) MaxTicks = WindowTicks;
+            if (MaxTicksBackoff < 1) MaxTicksBackoff = 1;
+            if (MaxTicksBackoff > 16) MaxTicksBackoff = 16;
+            if (NoisyRelTol < 0) NoisyRelTol = 0;
         }
     }
 
@@ -316,6 +328,10 @@ namespace PlanetFreeze
         public int FailStreak;
         /// <summary>The freeze came from the low-flow rule (windows disagreed, every item small).</summary>
         public bool LowFlowFreeze;
+        /// <summary>1.3.2: the freeze came from the noisy rule (longest window, within NoisyRelTol, steady, not rising).</summary>
+        public bool NoisyFreeze;
+        /// <summary>The quick refreeze compares with NoisyRelTol (the factory was frozen by the noisy rule).</summary>
+        public bool QuickNoisy;
 
         // ---- quick refreeze (after a Tech / MaxTicks / Config wake)
         public List<WindowRecord> QuickRef;         // the K windows the factory was frozen on
@@ -330,6 +346,7 @@ namespace PlanetFreeze
             for (int s = 0; s < Layout.SlotCount; s++) if (old.Layout.ItemId[s] != Layout.ItemId[s]) return false;
             QuickRef = new List<WindowRecord>(old.Recent);
             QuickHashExempt = hashExempt;
+            QuickNoisy = old.NoisyFreeze && Opt.NoisyRelTol > Opt.RelTol;
             return true;
         }
 
@@ -364,7 +381,7 @@ namespace PlanetFreeze
                 avg.Rockets = (long)Math.Round((double)rk / QuickRef.Count);
                 foreach (var kv in sails) avg.AddSails(kv.Key, (long)Math.Round((double)kv.Value / QuickRef.Count));
             }
-            if (!WindowsStable(new[] { avg, Current }, Opt.AbsTol, Opt.RelTol, Opt.PlanetRelTol, out why, LastWorst)) return false;
+            if (!WindowsStable(new[] { avg, Current }, Opt.AbsTol, QuickNoisy ? Opt.NoisyRelTol : Opt.RelTol, Opt.PlanetRelTol, out why, LastWorst)) return false;
             // 1.0.2: output rose since the freeze (a jam cleared, the cold start went on): measure from scratch instead
             var trendRef = new List<WindowRecord>(QuickRef) { Current };
             if (StillRising(new[] { QuickAverage(QuickRef), Current }, Opt.TrendTol, Opt.AbsTol, StatItems, out string twhy, hashExempt: QuickHashExempt)) { why = twhy; return false; }
@@ -407,6 +424,7 @@ namespace PlanetFreeze
                     if (!lowQuick) for (int i = 1; i < QuickRef.Count; i++) Recent.Add(QuickRef[i]);   // the oldest replaced by the new window
                     Recent.Add(Current);                                                               // low flow: the new window alone
                     LowFlowFreeze = lowQuick;
+                    NoisyFreeze = QuickNoisy && !lowQuick;
                     QuickRef = null;
                     QuickFrozen = true;
                     NewHashOnly = QuickHashExempt;
@@ -442,6 +460,17 @@ namespace PlanetFreeze
                 return false;
             }
             FailStreak++;
+            // 1.3.2: noisy but steady at the longest window: the average of these long windows is the rate
+            if (Opt.NoisyRelTol > Opt.RelTol && WindowMult >= Opt.MaxWindowMult
+                && WindowsStable(Recent, Opt.AbsTol, Opt.NoisyRelTol, Opt.PlanetRelTol, out string nwhy)
+                && !StillRising(Recent, Opt.TrendTol, Opt.AbsTol, StatItems, out _)
+                && WindowsBalanced(Recent, out _))
+            {
+                NoisyFreeze = true;
+                FailStreak = 0;
+                LastUnstable = $"noisy but steady at {Window}-tick windows (within {Opt.NoisyRelTol:0.##}): frozen on the average; {why}";
+                return true;
+            }
             double maxFlow = MaxItemFlowPerMinute();
             if (maxFlow < Opt.LowFlowPerMin)
             {

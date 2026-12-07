@@ -25,6 +25,7 @@ namespace PlanetFreeze
                 workFactoryTimes = new long[length]; // the scale tick of the working factories
                 MainManager.Init();
                 FreezeState.OnGameBegin(); // PlanetFreeze fork: restore the frozen state on the first tick
+                FreezeCombat.Reset(); // 1.3.2: combat holds belong to the old game
                 UIstation.SetVeiwStation(-1, -1, 0);
                 ManagerLogic.OnGameStart();
                 Fix_Patch.FixMinerProductCount(); // the fix is also applied in StationComponent.UpdateVeinCollection

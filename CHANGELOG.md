@@ -1,3 +1,30 @@
+## Make FPS Great Again 1.3.2 (2026-12-07)
+Measured on the 112-planet save (37 white-matrix planets, same save, frozen state and lab conditions as the 1.3.0
+numbers): 5 - 30 min after loading the same as 1.3.0 (none of the changes below has acted yet then); 45 - 85 min:
+55.5 / 57.2 / 55.7 / 59.0 / 59.7 steps a second, measuring planets down to 5 - 8 (1.3.0 had 12 - 19 at 30 min),
+65 planets at 2 x FreezeMaxTicks, 3 noisy freezes (one of them woke again on a short input, as it should); galaxy
+totals within 1 % (white matrices 238.3 / 236.7 万 a minute at 35 / 65 min; 1.3.0 236.4 / 239.4 at 15 / 30 min).
+- **Dark Fog farms no longer stop.** A planet with Dark Fog on its ground was frozen like any other: the game runs
+  Dark Fog bases, turrets, shields, battlefield analysis bases (drop pickup) and combat drones only for simulated
+  planets, so a frozen farm stood still (and a measuring one ran at 1 tick in 5). Such planets are now never frozen
+  (`FreezeKeepCombatAwake`, default on): Dark Fog bases / turrets / units on the ground, and for
+  `FreezeCombatHoldTicks` (default 18000 = 5 game minutes) after the planet's turrets fired, a Dark Fog lancer assault
+  was launched at it, or anything on it lost / regained hit points. A relay landing on a frozen planet or an assault
+  sent at one wakes it on the next tick (wake reason `Combat`). Sandbox test (new combat game): a remote planet with a
+  Dark Fog base was frozen by 1.3.1 and its base stopped growing; now it stays awake and grows at the local rate; an
+  empty frozen planet woke the tick an assault was launched at it and refroze 5 game minutes later.
+- **Quick re-freeze also for planets frozen on long windows.** A planet that needed longer windows to settle
+  (`FreezeMaxWindowMult`) could never quick-refreeze: every wake started again at 1-minute windows, so each periodic
+  re-measure cost a full measurement (up to ~100 000 ticks at 1 tick in 5). Wakes that may quick-refreeze now
+  re-measure with the window length the planet was frozen on.
+- **Periodic re-measures back off** (`FreezeMaxTicksBackoff`, default 4): when a `FreezeMaxTicks` re-measure confirms
+  the frozen rates at once, the next one waits twice as long (up to 4 x); any freeze that needed a full measurement
+  goes back to 1 x. Not kept in the state file (1 x after a load).
+- **Noisy but steady planets freeze** (`FreezeNoisyRelTol`, default 0.3): windows that still disagree at the longest
+  window but agree within 30 %, pass the mass-balance test and do not rise are frozen on their average (lumpy ship
+  deliveries and proliferator swings kept a few big planets measuring for ever). Their quick re-freeze uses the same
+  tolerance.
+
 ## Make FPS Great Again 1.3.1 (2026-12-05)
 - **Renamed from Planet Freeze**（整星冻结 → 让帧数再次伟大）. On Thunderstore this is the new package
   `DSPCraftingSpeed-Make_FPS_Great_Again`; the old `DSPCraftingSpeed-PlanetFreeze` is deprecated. Nothing else changed:

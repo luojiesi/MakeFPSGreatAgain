@@ -10,7 +10,7 @@ namespace PlanetFreeze
         public FreezeCore Core;
         public long TicksNormal, TicksMeasuring, TicksFrozen;
         public int Freezes, MeasureRestarts, QuickFreezes;
-        public readonly int[] Wakes = new int[10];
+        public readonly int[] Wakes = new int[WakeReasons.Count];
         public long ModeSince;
         public string LastWake = "";
 
@@ -72,7 +72,7 @@ namespace PlanetFreeze
         public int PowerWarmup;
         /// <summary>Frozen state restored from a state file after a load.</summary>
         public int RestoredFromFile;
-        bool lastFailBuildings;
+        bool lastFailBuildings, lastFailCombat;
 
         /// <summary>The checks done every 60 ticks run on ticks where (gameTick + index) % 60 == 0.</summary>
         public const int SignaturePeriod = 60;
@@ -85,7 +85,7 @@ namespace PlanetFreeze
             configSerialSeen = FreezeManager.ConfigSerial;
             if (configChanged) buildingsEntity = int.MinValue;   // FreezeRayReceivers may have changed
             bool sigDue = (time + Index) % SignaturePeriod == 0;
-            bool cand = IsCandidate(isLocal, sigDue || configChanged);
+            bool cand = IsCandidate(isLocal, sigDue || configChanged, time);
             string wakeRequest = FreezeManager.TakeWakeRequest(factory.planetId);   // 1.0.2: e.g. a jammed belt was cleared
 
             switch (Mode)
@@ -113,8 +113,8 @@ namespace PlanetFreeze
                 case FactoryMode.Shadow:
                     if (!cand)
                     {
-                        Wake(isLocal ? WakeReason.Local : lastFailBuildings ? WakeReason.Layout : WakeReason.Config, time, toNormal: true,
-                            new WakeDetail { Note = isLocal ? "local planet" : lastFailBuildings ? "ejector / silo / ray receiver built" : "no longer a candidate" });
+                        Wake(isLocal ? WakeReason.Local : lastFailCombat ? WakeReason.Combat : lastFailBuildings ? WakeReason.Layout : WakeReason.Config, time, toNormal: true,
+                            new WakeDetail { Note = isLocal ? "local planet" : lastFailCombat ? NotCandidateReason : lastFailBuildings ? "ejector / silo / ray receiver built" : "no longer a candidate" });
                         break;
                     }
                     WakeReason? r = null;
@@ -135,7 +135,7 @@ namespace PlanetFreeze
                     else if (HasReceivers && FreezeManager.ReceiverSig != receiverSigAtFreeze) { r = WakeReason.Tech; note = "ray receiver tech (solar energy loss / ion layer) changed"; }
                     // 1.2.0: launchers: the star's swarm orbits / sphere layers changed, or the sphere has something to build again
                     else if (sigDue && LauncherChanged(out string lnote)) { r = WakeReason.Dyson; note = lnote; }
-                    else if (time - ModeSince >= MaxTicksDeadline(Core.Opt.MaxTicks)) r = WakeReason.MaxTicks;
+                    else if (time - ModeSince >= MaxTicksDeadline(Core.Opt.MaxTicks * (long)MaxTicksMult)) r = WakeReason.MaxTicks;
                     else if (sigDue && SignatureChanged()) { r = WakeReason.Layout; note = lastSigEjectors ? "ejector orbit setting changed" : "entity / prebuild / station signature changed"; }
                     if (r.HasValue)
                     {
@@ -150,11 +150,17 @@ namespace PlanetFreeze
         /// FreezeMaxTicks plus a per-factory offset spread evenly over one FreezeMaxTicks (by factory index), so that the
         /// periodic re-measures of factories frozen on the same tick come one at a time.
         /// </summary>
-        public long MaxTicksDeadline(int maxTicks)
+        public long MaxTicksDeadline(long maxTicks)
         {
             int n = Math.Max(1, MainManager.Factories.Count);
-            return maxTicks + (long)maxTicks * (Index % n) / n;
+            return maxTicks + maxTicks * (Index % n) / n;
         }
+
+        /// <summary>1.3.2: x MaxTicks until the next periodic re-measure (doubles after each confirming quick refreeze, up to MaxTicksBackoff).</summary>
+        public int MaxTicksMult = 1;
+        /// <summary>1.3.2: freezes by the noisy rule (diagnostics).</summary>
+        public int NoisyFreezes;
+        WakeReason lastWakeReason = WakeReason.Config;
 
         /// <summary>
         /// Current tech vs the tech at freeze, for a factory with research hash. Matrix-limited labs: hash = matrix points
@@ -203,20 +209,24 @@ namespace PlanetFreeze
         /// <summary>Why the factory is not a freeze candidate (empty = it is).</summary>
         public string NotCandidateReason = "";
 
-        bool IsCandidate(bool isLocal, bool recheckBuildings)
+        bool IsCandidate(bool isLocal, bool recheckBuildings, long time = 0)
         {
-            bool ok = IsCandidateCore(isLocal, recheckBuildings);
+            bool ok = IsCandidateCore(isLocal, recheckBuildings, time);
             if (ok) NotCandidateReason = "";
             return ok;
         }
 
-        bool IsCandidateCore(bool isLocal, bool recheckBuildings)
+        bool IsCandidateCore(bool isLocal, bool recheckBuildings, long time)
         {
             lastFailBuildings = false;
+            lastFailCombat = false;
             if (isLocal) { NotCandidateReason = "local planet"; return false; }
             if (factory?.planet == null || factory.transport == null) { NotCandidateReason = "no factory data"; return false; }
             if (factory.planet.type == EPlanetType.Gas) { NotCandidateReason = "gas giant"; return false; } // orbital collectors register statistics in the transport step
             if (FreezeManager.Mode == FreezeMode.Listed && !FreezeManager.Planets.Contains(factory.planetId)) { NotCandidateReason = "not in FreezePlanets"; return false; }
+            // 1.3.2: Dark Fog on the ground / a fight on the planet: the whole ground combat runs only for awake factories
+            string combat = FreezeCombat.Blocker(factory, time);
+            if (combat != null) { lastFailCombat = true; NotCandidateReason = combat; return false; }
             if (buildingsEntity == int.MinValue || (recheckBuildings && factory.entityCount != buildingsEntity)) RecheckBuildings();
             if (hasExcludedBuildings)
             {
@@ -483,6 +493,10 @@ namespace PlanetFreeze
             Core.Freeze(items);
             MinerCatchUp = true;
             if (Core.QuickFrozen) QuickFreezes++;
+            if (Core.NoisyFreeze) NoisyFreezes++;
+            // 1.3.2: MaxTicks backoff: the periodic re-measure confirmed the rates -> wait twice as long next time
+            if (!Core.QuickFrozen) MaxTicksMult = 1;
+            else if (lastWakeReason == WakeReason.MaxTicks) MaxTicksMult = Math.Min(MaxTicksMult * 2, Math.Max(1, Core.Opt.MaxTicksBackoff));
             if (bankWakePool >= 0)
             {   // the pool's Bank wake re-measured to the same rates (quick refreeze) or not
                 BankRefreezeRun.TryGetValue(bankWakePool, out int run);
@@ -537,17 +551,22 @@ namespace PlanetFreeze
         {
             Wakes[(int)reason]++;
             LastWake = reason + " @" + time;
+            lastWakeReason = reason;
             detail = detail ?? new WakeDetail();
             detail.Reason = reason;
             detail.Tick = time;
             LastWakes.Add(detail);
             if (LastWakes.Count > WakeHistory) LastWakes.RemoveAt(0);
             PendingDetail = null;
-            WindowMult = 1;   // back to W after a wake
             SlowPeriod = 0; UnstableFails = 0;
             ClearStationDeltas(); // nothing stale may be replayed if the factory goes back to upstream's idle replay
             var old = Core;
             bool wasFrozen = (Mode == FactoryMode.Frozen || Mode == FactoryMode.Shadow) && old?.NumCount != null;
+            // 1.3.2: a wake that may end in a quick refreeze re-measures with the window length the factory was frozen on
+            // (SetQuickRef needs the same length: a factory frozen on grown windows could never quick-refreeze and re-measured
+            // from 3600-tick windows up at every MaxTicks); anything else starts again at W
+            bool quickReason = wasFrozen && !toNormal && (reason == WakeReason.Tech || reason == WakeReason.MaxTicks || reason == WakeReason.Config || reason == WakeReason.Bank);
+            WindowMult = quickReason ? Math.Max(1, Math.Min(old.WindowMult, FreezeManager.Options.MaxWindowMult)) : 1;
             if (wasFrozen && old.HasLaunches) Log.Info($"PlanetFreeze: {factory.planetId} (launches) woke: {detail}; replayed so far sails {SailsReplayed}, rockets {RocketsReplayed}");   // 1.2.0
             bankWakePool = reason == WakeReason.Bank ? pendingBankPool : -1;
             pendingBankPool = -1;

@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Make FPS Great Again";   // 1.3.1: was "Planet Freeze"; GUID, assembly, namespace and config kept
-        public const string VERSION = "1.3.1";
+        public const string VERSION = "1.3.2";
         public static Plugin instance;
         Harmony harmony;
 
@@ -72,6 +72,8 @@ namespace PlanetFreeze
             FreezeTrendTol = Config.Bind("Freeze", "FreezeTrendTol", 0.03f, "Do not freeze a factory whose research hash or one of its three largest products rises through every window by more than this share (still ramping up: cold start, a jam just cleared). 0 = off. 产出还在一路上升（冷启动、刚清完堵带）的星先不冻。");
             FreezeSlackTicks = Config.Bind("Freeze", "FreezeSlackTicks", 3600, "Bounds slack of a frozen slot = |rate per tick| x this (at least 64): count below -slack or above max + slack wakes the factory.");
             FreezeMaxTicks = Config.Bind("Freeze", "FreezeMaxTicks", 108000, "A frozen factory is re-measured after this many ticks (default 108000 = 30 game minutes since 1.2.0; was 36000).");
+            FreezeMaxTicksBackoff = Config.Bind("Freeze", "FreezeMaxTicksBackoff", 4, "1.3.2: when a periodic re-measure (FreezeMaxTicks) confirms the frozen rates at once (quick refreeze), the next one waits twice as long, up to this x FreezeMaxTicks. Any freeze that needed a full measurement goes back to x1. 1 = always FreezeMaxTicks. 定期复测一次就通过的星，下次复测间隔加倍（最多这么多倍）。");
+            FreezeNoisyRelTol = Config.Bind("Freeze", "FreezeNoisyRelTol", 0.3f, "1.3.2: a planet whose windows still disagree at the longest window (FreezeMaxWindowMult) but agree within this share, are steady (mass balance) and not rising is frozen on their average (lumpy ship deliveries, proliferator swings kept such planets measuring for ever). Its quick refreeze uses the same tolerance. 0 = off. 最长窗口下仍有起伏、但总量平衡且没在上涨的星，按平均值冻结。");
             FreezeRegimeTicks = Config.Bind("Freeze", "FreezeRegimeTicks", 1800, "A low slot above half its max (or a high slot below half) must stay so this many consecutive ticks to wake the factory.");
             FreezeGrowAfter = Config.Bind("Freeze", "FreezeGrowAfter", 4, "After this many failed comparisons in a row the factory's window length doubles (windows restart).");
             FreezeMaxWindowMult = Config.Bind("Freeze", "FreezeMaxWindowMult", 4, "Window length at most this x FreezeWindowTicks; back to x1 after a wake.");
@@ -112,6 +114,12 @@ namespace PlanetFreeze
             BulletTrimEntry = Config.Bind("Performance", "TrimEmptyBulletPools", true, "Every 60 ticks, a star's sail-bullet pool with no bullet in flight is set back to empty (high-water mark 1). The game walks every pool up to its highest slot ever used on every tick, also when all its bullets are gone (a launch planet that was awake once leaves 20 000 - 110 000 empty slots behind). Same bullets, same sails. 太阳帆子弹池：子弹飞完了就把扫描上限缩回起点。");
             BulletTrim.Enabled = BulletTrimEntry.Value;
             BulletTrimEntry.SettingChanged += (s, e) => BulletTrim.Enabled = BulletTrimEntry.Value;
+            FreezeCombatEntry = Config.Bind("Freeze", "FreezeKeepCombatAwake", true, "Planets in combat are never frozen or slow-measured: Dark Fog bases / units on the ground, or for FreezeCombatHoldTicks after the planet's turrets fired, a Dark Fog assault was launched at it, or anything on it lost / regained hit points. The game's ground combat (Dark Fog bases, turrets, shields, battlefield analysis bases picking up drops) only runs on awake planets, so a frozen Dark Fog farm stood still. 战斗中的星（地面有黑雾、炮塔在打、正被进攻）不冻结，黑雾农场照常运行。");
+            FreezeCombat.Enabled = FreezeCombatEntry.Value;
+            FreezeCombatEntry.SettingChanged += (s, e) => FreezeCombat.Enabled = FreezeCombatEntry.Value;
+            FreezeCombatHoldEntry = Config.Bind("Freeze", "FreezeCombatHoldTicks", 18000, "With FreezeKeepCombatAwake: a planet stays awake this many ticks after the last sign of a fight on it (default 18000 = 5 game minutes).");
+            FreezeCombat.HoldTicks = FreezeCombatHoldEntry.Value;
+            FreezeCombatHoldEntry.SettingChanged += (s, e) => FreezeCombat.HoldTicks = FreezeCombatHoldEntry.Value;
             FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower; frozen planets' mining is then called every tick, one pass at a time, not batched).");
             FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
             FreezeSlowPathEntry.SettingChanged += (s, e) => FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
@@ -139,6 +147,10 @@ namespace PlanetFreeze
         public ConfigEntry<string> FreezeStateFileEntry;
         public ConfigEntry<bool> FreezeSlowPathEntry, FreezeCatchUp, FreezeShadowEntry, FreezeDysonLogEntry;
         public ConfigEntry<int> FreezeMineEveryTicksEntry;
+        public ConfigEntry<bool> FreezeCombatEntry;
+        public ConfigEntry<int> FreezeMaxTicksBackoff;
+        public ConfigEntry<float> FreezeNoisyRelTol;
+        public ConfigEntry<int> FreezeCombatHoldEntry;
         public ConfigEntry<int> SphereRecalcEntry;
         public ConfigEntry<bool> BeltStackEntry;
         public ConfigEntry<bool> BulletTrimEntry;
@@ -184,6 +196,8 @@ namespace PlanetFreeze
                 BalanceRelTol = FreezeBalanceRelTol?.Value ?? 0.25f,
                 BalanceAbsPerMin = FreezeBalanceAbsPerMin?.Value ?? 120f,
                 BalanceGate = FreezeBalanceGate?.Value ?? false,
+                MaxTicksBackoff = FreezeMaxTicksBackoff?.Value ?? 1,
+                NoisyRelTol = FreezeNoisyRelTol?.Value ?? 0f,
             };
             FreezeManager.Configure(FreezeModeEntry.Value, FreezePlanets.Value, o);
             Log.Info("PlanetFreeze: " + FreezeManager.OptionsText());
@@ -226,6 +240,8 @@ namespace PlanetFreeze
             if (FreezeBalanceRelTol != null) FreezeBalanceRelTol.Value = (float)o.BalanceRelTol;
             if (FreezeBalanceAbsPerMin != null) FreezeBalanceAbsPerMin.Value = (float)o.BalanceAbsPerMin;
             if (FreezeBalanceGate != null) FreezeBalanceGate.Value = o.BalanceGate;
+            if (FreezeMaxTicksBackoff != null) FreezeMaxTicksBackoff.Value = o.MaxTicksBackoff;
+            if (FreezeNoisyRelTol != null) FreezeNoisyRelTol.Value = (float)o.NoisyRelTol;
             if (FreezeShadowEntry != null) FreezeShadowEntry.Value = FreezeManager.Shadow;
             if (FreezeShadowVariants != null) FreezeShadowVariants.Value = string.Join(",", FreezeManager.ShadowVariantList.Select(ch => ch.ToString()).ToArray());
             FreezeStateFileEntry.Value = FreezeState.StateFile;
@@ -275,6 +291,7 @@ namespace PlanetFreeze
             harmony.PatchAll(typeof(FreezeManager)); // PlanetFreeze fork: tech-unlock counter
             harmony.PatchAll(typeof(FreezeState));   // PlanetFreeze fork: state file after every save
             harmony.PatchAll(typeof(FreezeLayoutPatch));   // PlanetFreeze fork: layout changes wake at once
+            harmony.PatchAll(typeof(FreezeCombat));   // 1.3.2: a Dark Fog assault launched at a planet keeps it awake
         }
 
         public void Start()

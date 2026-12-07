@@ -51,7 +51,10 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 1. **Measuring.** Each remote planet is watched over windows of `FreezeWindowTicks` (1 game minute). Per item the
    change of all its interstellar stations, the vessel traffic, production and consumption are recorded.
 2. **Stable?** When `FreezeStableWindows` (3) windows in a row agree within the tolerances, the planet freezes.
-   Planets with almost no flow freeze on a mass-balance test instead. Planets that never settle stay simulated.
+   Planets with almost no flow freeze on a mass-balance test instead. Planets whose windows keep disagreeing even at
+   the longest window (lumpy ship deliveries, proliferator swings) freeze on their average if they agree within
+   `FreezeNoisyRelTol`, balance and do not rise; the rest stay simulated. Planets in combat (Dark Fog on the ground,
+   turrets firing, an assault coming) are never frozen: the game's ground combat only runs on simulated planets.
    A planet whose output is still climbing (research, or one of its three largest products, rising through every
    window by more than `FreezeTrendTol`, 3 %) keeps measuring even when the windows agree: a cold start or a jam just
    cleared is not frozen half way up. Only rising output counts — it cannot rise for ever, so the planet freezes once
@@ -60,9 +63,11 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
    average flow (per-item pools: a slot that runs dry or full hands its share to the planet's other slots), statistics
    are registered as measured, research is credited, ray receivers (optional) keep requesting their measured power.
 4. **Waking.** A slot running out of room or stock beyond a slack, a change of route / slot / building on the planet,
-   a technology that changes the planet's speed, the player arriving, or simply `FreezeMaxTicks` (30 game minutes)
-   wakes the planet; it is simulated for real and measured again (a quick re-freeze after one matching window when the
-   rates did not change and the output has not risen since). Tools can also ask for a re-measure
+   a technology that changes the planet's speed, the player arriving, Dark Fog landing or attacking, or simply
+   `FreezeMaxTicks` (30 game minutes) wakes the planet; it is simulated for real and measured again (a quick re-freeze
+   after one matching window of the length it was frozen on, when the rates did not change and the output has not risen
+   since). Each periodic re-measure that confirms the rates at once doubles the time to the next one, up to
+   `FreezeMaxTicksBackoff` x. Tools can also ask for a re-measure
    (`FreezeManager.RequestWake(planetId, note)`, e.g. after clearing a jammed belt on a frozen planet).
 5. **Saves.** The frozen state is written next to the config (`BepInEx/config/PlanetFreeze/state-<seed>-<tick>.pfz`)
    whenever the game saves, and restored when that save is loaded, so a reload does not start measuring from zero.
@@ -91,7 +96,10 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeMaxTicks` | 108000 | a frozen planet is re-measured after this long (30 game minutes) |
 | `Freeze / FreezeRayReceivers` | true | let planets with ray receivers freeze |
 | `Freeze / FreezeLaunchers` | true | let planets with EM-rail ejectors / vertical launching silos freeze: their measured sails (per swarm orbit) and rockets go straight into the swarm / sphere, no flight simulated |
-
+| `Freeze / FreezeKeepCombatAwake` | true | planets in combat never freeze: Dark Fog bases or units on the ground (a Dark Fog farm), or for `FreezeCombatHoldTicks` after its turrets fired, an assault was launched at it or something on it lost / regained hit points |
+| `Freeze / FreezeCombatHoldTicks` | 18000 | how long a planet stays awake after the last sign of a fight (5 game minutes) |
+| `Freeze / FreezeMaxTicksBackoff` | 4 | a periodic re-measure that confirms the frozen rates at once doubles the next interval, up to this x `FreezeMaxTicks` (1 = always `FreezeMaxTicks`) |
+| `Freeze / FreezeNoisyRelTol` | 0.3 | planets whose windows still disagree at the longest window but agree within this share, are steady and not rising, freeze on their average (0 = off) |
 | `Freeze / FreezeDysonTol` | 100 | frozen ray-receiver planets wake when the sphere's response ratio changes by more than this share (100 = never; they re-measure at `FreezeMaxTicks`) |
 | `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 5 | measuring planets are simulated 1 tick in 5 from their first window (3 before 1.3.0) |
 | `Freeze / FreezeMineEveryTicks` | 10 | frozen planets call PlanetMiner once every this many ticks |

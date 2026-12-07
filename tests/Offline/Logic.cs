@@ -46,6 +46,8 @@ public static class Logic
         SlackAndRegime();
         RegimeSim();
         AdaptiveAndLowFlow();
+        GrownWindowQuickAndBackoff();
+        NoisyRule();
         Throttle();
         WeightedShares();
         Relay();
@@ -852,6 +854,76 @@ public static class Logic
         SetLocal(sim3.F[0].planet);
         sim3.Run(9001);
         Check(sim3.M(1).Mode == FactoryMode.Measuring, $"an item above LowFlowPerMin (A ~10800/min > 5000) keeps it measuring ({sim3.M(1).Core.LastUnstable})");
+    }
+
+    // 1.3.2: a factory frozen on grown windows re-measures with that window length after MaxTicks (quick refreeze armed);
+    // each confirming quick refreeze after MaxTicks doubles the next interval up to MaxTicksBackoff
+    static void GrownWindowQuickAndBackoff()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        var o = O(8000); o.GrowAfter = 2; o.MaxWindowMult = 4; o.MaxTicksBackoff = 4;
+        FreezeManager.Configure(FreezeMode.Auto, "", o);
+        var sim = World(2, (i, s) => { s.F[i] = MakeFactory(i, 881 + i); s.P[i].Alternate = true; });
+        SetLocal(sim.F[0].planet);
+        sim.Run(7201 + 3 * 3600 + 1);
+        var m = sim.M(1);
+        Check(m.Mode == FactoryMode.Frozen && m.WindowMult == 2 && m.Core.Window == 3600 && m.MaxTicksMult == 1,
+            $"frozen on 3600-tick windows (x{m.WindowMult}), next re-measure x{m.MaxTicksMult}");
+        long due = m.ModeSince + m.MaxTicksDeadline(8000);
+        while (sim.T <= due) sim.Tick();
+        bool armed = m.Mode == FactoryMode.Measuring && m.WindowMult == 2 && m.Core.Window == 3600 && m.Core.QuickRef != null;
+        Check(armed, $"MaxTicks wake: re-measures with the 3600-tick window it was frozen on, quick refreeze armed (x{m.WindowMult}, window {m.Core?.Window}, armed {m.Core?.QuickRef != null})");
+        sim.Run(3601);
+        Check(m.Mode == FactoryMode.Frozen && m.QuickFreezes == 1 && m.MaxTicksMult == 2 && m.Core.Den == 3 * 3600,
+            $"one agreeing 3600-tick window: quick refreeze ({m.QuickFreezes}), next re-measure x{m.MaxTicksMult}");
+        long since = m.ModeSince;
+        while (sim.T <= since + m.MaxTicksDeadline(8000) + 10) sim.Tick();
+        bool stillFrozen = m.Mode == FactoryMode.Frozen && m.ModeSince == since;
+        while (sim.T <= since + m.MaxTicksDeadline(16000)) sim.Tick();
+        Check(stillFrozen && m.Mode == FactoryMode.Measuring && m.Wakes[(int)WakeReason.MaxTicks] == 2,
+            $"x2: no re-measure at 1 x MaxTicks ({stillFrozen}), re-measure at 2 x MaxTicks (MaxTicks wakes {m.Wakes[(int)WakeReason.MaxTicks]})");
+        sim.Run(3601);
+        Check(m.MaxTicksMult == 4 && m.QuickFreezes == 2, $"second confirming re-measure: x{m.MaxTicksMult} (MaxTicksBackoff 4 caps it), quick {m.QuickFreezes}");
+        // any other wake that needs a full measurement goes back to x1
+        SetLocal(sim.F[1].planet); sim.Run(1); SetLocal(sim.F[0].planet);
+        sim.Run(7201 + 3 * 3600 + 1);
+        Check(m.Mode == FactoryMode.Frozen && m.MaxTicksMult == 1, $"after a full measurement (local planet visit) back to x{m.MaxTicksMult}");
+        // backoff off (1): every MaxTicks
+        var o2 = O(8000); o2.GrowAfter = 2; o2.MaxWindowMult = 4;
+        FreezeManager.Configure(FreezeMode.Auto, "", o2);
+        var sim2 = World(2, (i, s) => { s.F[i] = MakeFactory(i, 891 + i); s.P[i].Alternate = true; });
+        SetLocal(sim2.F[0].planet);
+        sim2.Run(7201 + 3 * 3600 + 1);
+        var m2 = sim2.M(1);
+        bool f2 = m2.Mode == FactoryMode.Frozen;
+        long due2 = m2.ModeSince + m2.MaxTicksDeadline(8000);
+        while (sim2.T <= due2) sim2.Tick();
+        sim2.Run(3601);
+        Check(f2 && m2.Mode == FactoryMode.Frozen && m2.QuickFreezes == 1 && m2.MaxTicksMult == 1, $"MaxTicksBackoff 1 (library default): stays x{m2.MaxTicksMult} (frozen before {f2}, now {m2.Mode}, quick {m2.QuickFreezes})");
+    }
+
+    // 1.3.2: noisy rule: windows that never agree within RelTol, at the longest window, within NoisyRelTol, steady
+    static void NoisyRule()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        FactoryManager Run(double noisy, int maxMult, int seed)
+        {
+            var o = O(400000); o.AbsTol = 0; o.RelTol = 0.0001; o.NoisyRelTol = noisy; o.MaxWindowMult = maxMult; o.GrowAfter = 1000;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            var sim = World(2, (i, s) => { s.F[i] = MakeFactory(i, seed + i); s.P[i].Noise = true; });
+            SetLocal(sim.F[0].planet);
+            sim.Run(5 * 1800 + 1);
+            return sim.M(1);
+        }
+        var off = Run(0, 1, 901);
+        Check(off.Mode == FactoryMode.Measuring, $"NoisyRelTol 0: noisy windows keep it measuring ({off.Core.LastUnstable})");
+        var on = Run(0.05, 1, 911);
+        Check(on.Mode == FactoryMode.Frozen && on.Core.NoisyFreeze && on.NoisyFreezes == 1 && on.Core.Den == 3 * 1800,
+            $"NoisyRelTol 0.05 at the longest window: frozen on the average of 3 windows ({on.Core.LastUnstable})");
+        var shortW = Run(0.05, 2, 921);
+        Check(shortW.Mode == FactoryMode.Measuring && !shortW.Core.NoisyFreeze, "not at the longest window yet (MaxWindowMult 2, no growth): still measuring");
+        var tight = Run(0.000001, 1, 931);
+        Check(tight.Mode == FactoryMode.Measuring, "NoisyRelTol below RelTol: rule off");
     }
 
     static void Throttle()

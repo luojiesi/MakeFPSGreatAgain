@@ -35,7 +35,7 @@ namespace PlanetFreeze
         public readonly Dictionary<long, double[]> PoolDiag = new Dictionary<long, double[]>();
         /// <summary>Per item, slots outside its pools: [0] real non-transport flow, [1] transport, [2] model applied, [3] slots.</summary>
         public readonly Dictionary<int, double[]> OutsideDiag = new Dictionary<int, double[]>();
-        public readonly int[] Wakes = new int[10];
+        public readonly int[] Wakes = new int[WakeReasons.Count];
         public string LastWake = "";
 
         public void Clear()
