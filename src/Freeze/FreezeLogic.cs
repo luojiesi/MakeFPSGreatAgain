@@ -224,6 +224,7 @@ namespace PlanetFreeze
             if (factory?.planet == null || factory.transport == null) { NotCandidateReason = "no factory data"; return false; }
             if (factory.planet.type == EPlanetType.Gas) { NotCandidateReason = "gas giant"; return false; } // orbital collectors register statistics in the transport step
             if (FreezeManager.Mode == FreezeMode.Listed && !FreezeManager.Planets.Contains(factory.planetId)) { NotCandidateReason = "not in FreezePlanets"; return false; }
+            if (FreezeManager.IsExcluded(factory.planet)) { NotCandidateReason = "in FreezeExcludePlanets"; return false; }   // 1.3.3
             // 1.3.2: Dark Fog on the ground / a fight on the planet: the whole ground combat runs only for awake factories
             string combat = FreezeCombat.Blocker(factory, time);
             if (combat != null) { lastFailCombat = true; NotCandidateReason = combat; return false; }
@@ -879,6 +880,7 @@ namespace PlanetFreeze
                 else if (wake.Value == WakeReason.Bank)
                     note = $"{(core.EffNum[ws] > 0 ? "output undeliverable" : "input missing")}: bank {core.Bank[ws]} at cap {core.Cap[ws]} for {core.BankRun[ws]} ticks";
                 else note = $"seen {core.MinSeen[ws]}..{core.MaxSeen[ws]}, slack {core.Slack[ws]}";
+                if (wake.Value == WakeReason.Regime && core.RecoverNote != null) { note = core.RecoverNote + "; " + note; core.RecoverNote = null; }   // 1.3.3
                 detail = ws >= 0 ? SlotDetail(core, ws, fzCounts[ws] + fzApplied[ws], note) : new WakeDetail { Note = note };
             }
             if (core.ThrottlePersisted(out string why) && w < 0)

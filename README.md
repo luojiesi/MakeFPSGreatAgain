@@ -99,6 +99,8 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeKeepCombatAwake` | true | planets in combat never freeze: Dark Fog bases or units on the ground (a Dark Fog farm), or for `FreezeCombatHoldTicks` after its turrets fired, an assault was launched at it or something on it lost / regained hit points |
 | `Freeze / FreezeCombatHoldTicks` | 18000 | how long a planet stays awake after the last sign of a fight (5 game minutes) |
 | `Freeze / FreezeMaxTicksBackoff` | 4 | a periodic re-measure that confirms the frozen rates at once doubles the next interval, up to this x `FreezeMaxTicks` (1 = always `FreezeMaxTicks`) |
+| `Freeze / FreezeExcludePlanets` | (empty) | planets never frozen: names as the game shows them or planet ids, comma-separated |
+| `Freeze / FreezeRecoverWake` | true | a planet frozen while an input was starved (or an output blocked) re-measures once that input stays full (or the output empty) |
 | `Freeze / FreezeNoisyRelTol` | 0.3 | planets whose windows still disagree at the longest window but agree within this share, are steady and not rising, freeze on their average (0 = off) |
 | `Freeze / FreezeDysonTol` | 100 | frozen ray-receiver planets wake when the sphere's response ratio changes by more than this share (100 = never; they re-measure at `FreezeMaxTicks`) |
 | `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 5 | measuring planets are simulated 1 tick in 5 from their first window (3 before 1.3.0) |

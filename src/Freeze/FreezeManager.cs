@@ -251,6 +251,49 @@ namespace PlanetFreeze
             }
         }
         public static readonly HashSet<int> Planets = new HashSet<int>();
+
+        // ---- 1.3.3: FreezeExcludePlanets (blacklist): planet ids or names as the game shows them, never frozen
+        static volatile HashSet<int> excludeIds = new HashSet<int>();
+        static volatile HashSet<string> excludeNames = new HashSet<string>();
+        public static string ExcludeText { get; private set; } = "";
+
+        static string NormName(string n) => string.IsNullOrEmpty(n) ? "" : new string(n.Where(ch => !char.IsWhiteSpace(ch)).ToArray()).ToLowerInvariant();
+
+        /// <summary>Comma / semicolon / newline separated planet ids or names (e.g. "103, 毕宿六 - 5号星"); spaces and case ignored.</summary>
+        public static void SetExclude(string text)
+        {
+            var ids = new HashSet<int>(); var names = new HashSet<string>();
+            foreach (string raw in (text ?? "").Split(new[] { ',', ';', '\n', '\r', '，', '；' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = raw.Trim();
+                if (t.Length == 0) continue;
+                if (int.TryParse(t, out int id)) ids.Add(id); else names.Add(NormName(t));
+            }
+            excludeIds = ids; excludeNames = names;
+            ExcludeText = text ?? "";
+            if (ids.Count + names.Count > 0) Log.Info($"PlanetFreeze: FreezeExcludePlanets = {ids.Count} ids, {names.Count} names ({ExcludeText})");
+        }
+
+        /// <summary>The planet is on FreezeExcludePlanets (by id, shown name or original name).</summary>
+        public static bool IsExcluded(PlanetData p)
+        {
+            if (p == null) return false;
+            var ids = excludeIds; var names = excludeNames;
+            if (ids.Count == 0 && names.Count == 0) return false;
+            if (ids.Contains(p.id)) return true;
+            if (names.Count == 0) return false;
+            string d = null, n = null;
+            try { d = p.displayName; } catch { }
+            try { n = p.name; } catch { }
+            // cached per planet while the list and the planet's names stay the same (no string work every tick)
+            if (excludeCache.TryGetValue(p.id, out var c) && ReferenceEquals(c.Names, names) && ReferenceEquals(c.D, d) && ReferenceEquals(c.N, n)) return c.Hit;
+            bool hit = names.Contains(NormName(d)) || names.Contains(NormName(n));
+            excludeCache[p.id] = new ExcludeHit { Names = names, D = d, N = n, Hit = hit };
+            return hit;
+        }
+
+        sealed class ExcludeHit { public HashSet<string> Names; public string D, N; public bool Hit; }
+        static readonly Dictionary<int, ExcludeHit> excludeCache = new Dictionary<int, ExcludeHit>();
         public static string PlanetsText { get; private set; } = "";
         public static FreezeOptions Options { get; private set; } = new FreezeOptions();
 
@@ -380,8 +423,9 @@ namespace PlanetFreeze
                 case "balancegate": o.BalanceGate = value != 0; break;
                 case "launchers": o.Launchers = value != 0; break;
                 case "maxticksbackoff": o.MaxTicksBackoff = (int)value; break;
+                case "recoverwake": o.RecoverWake = value != 0; break;
                 case "noisyreltol": o.NoisyRelTol = value; break;
-                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate, MaxTicksBackoff, NoisyRelTol)");
+                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate, MaxTicksBackoff, NoisyRelTol, RecoverWake)");
             }
             Configure(Mode, PlanetsText, o);
             SyncConfig();
@@ -398,7 +442,7 @@ namespace PlanetFreeze
             $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} Launchers={Options.Launchers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +
             $"AdaptStep={Options.AdaptStep.ToString(CultureInfo.InvariantCulture)} AdaptTicks={Options.AdaptTicks} AdaptMax={Options.AdaptMax.ToString(CultureInfo.InvariantCulture)} AdaptWakeLow={Options.AdaptWakeLow.ToString(CultureInfo.InvariantCulture)} " +
-            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MaxTicksBackoff={Options.MaxTicksBackoff} NoisyRelTol={Options.NoisyRelTol.ToString(CultureInfo.InvariantCulture)} MineEveryTicks={MineEveryTicks} Shadow={Shadow} KeepCombatAwake={FreezeCombat.Enabled} CombatHoldTicks={FreezeCombat.HoldTicks}";
+            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MaxTicksBackoff={Options.MaxTicksBackoff} NoisyRelTol={Options.NoisyRelTol.ToString(CultureInfo.InvariantCulture)} RecoverWake={Options.RecoverWake} ExcludePlanets=[{ExcludeText}] MineEveryTicks={MineEveryTicks} Shadow={Shadow} KeepCombatAwake={FreezeCombat.Enabled} CombatHoldTicks={FreezeCombat.HoldTicks}";
 
         static void SyncConfig()
         {

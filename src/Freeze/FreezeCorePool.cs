@@ -19,6 +19,8 @@ namespace PlanetFreeze
         public long[] PoolInCount, PoolInInc;   // output pools: summed arrival count / points of the members
         public long[] PoolBank, PoolIncBank, PoolCap;
         public int[] PoolBankRun, PoolRegimeRun, PoolRot;
+        public sbyte[] PoolRecoverKind;      // 1.3.3: +1 input pool starved while measured, -1 output pool blocked
+        public int[] PoolRecoverRun;
         public SlotClass[] PoolClass;        // pooled fill level class from the measured windows
         public long[] PoolZeroRoom, PoolDropped;   // diagnostics: ticks nothing could take / give, items dropped at the bank cap
         /// <summary>Pool keys (item x 2 + 1 out / + 0 in) that re-woke by Bank and refroze with the same rates more than twice in a row: no Bank wake for them.</summary>
@@ -127,6 +129,17 @@ namespace PlanetFreeze
                 PoolClass[p] = SlotClass.Mid;
                 if (seen && mx > 0) { if (hi < 0.15 * mx) PoolClass[p] = SlotClass.Low; else if (lo > 0.85 * mx) PoolClass[p] = SlotClass.High; }
             }
+            // 1.3.3: starved / blocked pools while measured (any slot so, the pooled average level low / high)
+            PoolRecoverKind = new sbyte[m]; PoolRecoverRun = new int[m];
+            if (Opt.RecoverWake && Beta != null && Sigma != null && LevelAvg != null)
+                for (int p = 0; p < m; p++)
+                {
+                    long mx = PoolMaxSum[p]; if (mx <= 0) continue;
+                    double avg = 0; bool starved = false, blocked = false;
+                    foreach (int s in PoolSlots[p]) { avg += LevelAvg[s]; if (Sigma[s] >= RecoverShare) starved = true; if (Beta[s] >= RecoverShare) blocked = true; }
+                    if (PoolNum[p] < 0 && starved && avg <= RecoverAvgLow * mx) PoolRecoverKind[p] = 1;
+                    else if (PoolNum[p] > 0 && blocked && avg >= RecoverAvgHigh * mx) PoolRecoverKind[p] = -1;
+                }
             wBuf = new long[maxLen]; ownBuf = new long[maxLen];
             PoolInCount = new long[m]; PoolInInc = new long[m];
             if (NumInCount != null && NumInInc != null)
@@ -267,6 +280,19 @@ namespace PlanetFreeze
                     if (++PoolBankRun[p] >= Opt.RegimeTicks && wake == null) { wake = WakeReason.Bank; wakeSlot = len > 0 ? sl[0] : -1; }
                 }
                 else PoolBankRun[p] = 0;
+                // 1.3.3: a pool starved / blocked while measured that is now full / empty for 2 x RegimeTicks
+                if (PoolRecoverKind != null && PoolRecoverKind[p] != 0)
+                {
+                    long tot = 0; for (int i = 0; i < len; i++) tot += count[sl[i]] + applied[sl[i]];
+                    bool now = PoolRecoverKind[p] > 0 ? tot >= RecoverNowFull * PoolMaxSum[p] : tot <= RecoverNowEmpty * PoolMaxSum[p];
+                    if (!now) PoolRecoverRun[p] = 0;
+                    else if (++PoolRecoverRun[p] >= 2 * Opt.RegimeTicks && wake == null)
+                    {
+                        wake = WakeReason.Regime; wakeSlot = len > 0 ? sl[0] : -1;
+                        RecoverNote = PoolRecoverKind[p] > 0 ? $"input pool of item {PoolItem[p]} was starved while measured and is now full: supply recovered"
+                                                              : $"output pool of item {PoolItem[p]} was blocked while measured and is now empty: demand rose";
+                    }
+                }
                 // pool Regime wake: the pooled fill level left its measured class for RegimeTicks
                 if (PoolClass[p] != SlotClass.Mid)
                 {

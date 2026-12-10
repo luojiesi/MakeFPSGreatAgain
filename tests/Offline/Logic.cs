@@ -48,6 +48,9 @@ public static class Logic
         AdaptiveAndLowFlow();
         GrownWindowQuickAndBackoff();
         NoisyRule();
+        ExcludeList();
+        RecoverWake(FreezeModel.C);
+        RecoverWake(FreezeModel.H);
         Throttle();
         WeightedShares();
         Relay();
@@ -350,6 +353,7 @@ public static class Logic
         public bool Mineral;
         public bool Alternate;   // A: 2 a tick, then 4 a tick, every 1800 ticks
         public int TakeEvery = 20, TakeAmount = 500;   // matrix pickups by ships
+        public int DeliverAEvery = 20, DeliverAAmount = 1000;   // 1.3.3: A deliveries (lumpy / short supply)
         public bool Relay, PauseDrones;              // X: belt -> station 1 slot 3, drones -> station 2 slot 0, belt out
         public bool MineA;                           // A comes from "PlanetMiner": into the slot and registered as produced, logged
         public long[] FillA; public long FillStart;  // 0.9.3: per 1800-tick window from FillStart, A taken from slot 0 without consumption (belts filling)
@@ -384,8 +388,11 @@ public static class Logic
             var s = St(f);
             if (t % 20 == f.index % 20)
             {
-                if (DeliverA && s.storage[0].count < s.storage[0].max - 1000) s.storage[0].count += 1000;
                 if (DeliverB && s.storage[2].count < 5000) s.storage[2].count += 200;
+            }
+            if (t % DeliverAEvery == f.index % DeliverAEvery)
+            {
+                if (DeliverA && s.storage[0].count < s.storage[0].max - DeliverAAmount) s.storage[0].count += DeliverAAmount;
             }
             if (MineA && t % 20 == f.index % 20)
             {
@@ -924,6 +931,60 @@ public static class Logic
         Check(shortW.Mode == FactoryMode.Measuring && !shortW.Core.NoisyFreeze, "not at the longest window yet (MaxWindowMult 2, no growth): still measuring");
         var tight = Run(0.000001, 1, 931);
         Check(tight.Mode == FactoryMode.Measuring, "NoisyRelTol below RelTol: rule off");
+    }
+
+    // 1.3.3: FreezeExcludePlanets by id and by the name the game shows; taking a planet off the list lets it freeze again
+    static void ExcludeList()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        FreezeManager.Configure(FreezeMode.Auto, "", O());
+        var sim = World(3, (i, s) => s.F[i] = MakeFactory(i, 941 + i));
+        sim.F[2].planet.overrideName = "毕宿六 - 5号星";
+        SetLocal(sim.F[0].planet);
+        FreezeManager.SetExclude("942，  毕宿六-5号星 ");
+        sim.Run(5401);
+        Check(sim.M(1).Mode == FactoryMode.Normal && sim.M(1).NotCandidateReason == "in FreezeExcludePlanets" && sim.M(2).Mode == FactoryMode.Normal,
+            $"excluded by id (942) and by shown name with other spacing / full-width comma: both Normal ({sim.M(1).Mode} / {sim.M(2).Mode})");
+        FreezeManager.SetExclude("");
+        sim.Run(5401);
+        bool frozen = sim.M(1).Mode == FactoryMode.Frozen && sim.M(2).Mode == FactoryMode.Frozen;
+        FreezeManager.SetExclude("943");
+        sim.Run(2);
+        Check(frozen && sim.M(2).Mode == FactoryMode.Normal && sim.M(2).Wakes[(int)WakeReason.Config] == 1 && sim.M(1).Mode == FactoryMode.Frozen,
+            $"off the list: both freeze ({frozen}); put back on: the frozen one wakes at once ({sim.M(2).Mode}, Config wakes {sim.M(2).Wakes[(int)WakeReason.Config]})");
+        FreezeManager.SetExclude("");
+    }
+
+    // 1.3.3: an input starved while measured (lumpy deliveries: Mid class, no Low-class regime) that fills up once frozen wakes
+    static void RecoverWake(FreezeModel model)
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        FactoryManager Run(bool on, int seed, out Sim sim)
+        {
+            var o = O(400000); o.Model = model; o.CatchUp = false; o.RegimeTicks = 600; o.RecoverWake = on;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            sim = World(2, (i, s) => { s.F[i] = MakeFactory(i, seed + i); s.P[i].DeliverAEvery = 900; s.P[i].DeliverAAmount = 1800; });
+            St(sim.F[1]).storage[0].count = 0;
+            SetLocal(sim.F[0].planet);
+            sim.Run(5401);
+            for (int k = 0; k < 6 && sim.M(1).Mode != FactoryMode.Frozen; k++) sim.Run(1800);   // the first window is a start-up transient
+            return sim.M(1);
+        }
+        var m = Run(true, 951, out var s1);
+        bool frozen = m.Mode == FactoryMode.Frozen;
+        int s0 = 0;
+        string info = frozen ? $"class {m.Core.Class[s0]}, empty share {m.Core.Sigma[s0]:0.00}, avg {m.Core.LevelAvg[s0]:0}, rate {m.Core.EffNum[s0] * 1.0 / m.Core.Den:0.00}/tick" : m.Core?.LastUnstable;
+        Check(frozen && m.Core.Class[s0] == SlotClass.Mid, $"{model}: starved input frozen as a Mid slot ({info})");
+        s1.P[1].DeliverAEvery = 20; s1.P[1].DeliverAAmount = 500;   // supply recovered: 25 a tick
+        long t0 = s1.T;
+        while (s1.T < t0 + 4000 && m.Mode == FactoryMode.Frozen) s1.Tick();
+        var last = m.LastWakes.Count > 0 ? m.LastWakes[m.LastWakes.Count - 1].ToString() : "";
+        Check(m.Mode == FactoryMode.Measuring && m.Wakes[(int)WakeReason.Regime] == 1 && last.Contains("supply recovered"),
+            $"{model}: supply recovered -> Regime wake after {s1.T - t0} ticks ({last})");
+        var off = Run(false, 961, out var s2);
+        s2.P[1].DeliverAEvery = 20; s2.P[1].DeliverAAmount = 500;
+        s2.Run(4000);
+        Check(off.Mode == FactoryMode.Frozen, $"{model}: RecoverWake off (library default): stays frozen at the starved rate ({off.Mode})");
     }
 
     static void Throttle()

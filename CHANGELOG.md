@@ -1,3 +1,18 @@
+## Make FPS Great Again 1.3.3 (2026-12-10)
+Measured on the same 112-planet save and lab conditions as 1.3.2 (30 min after loading): steps a second, frozen share
+and galaxy totals the same as 1.3.2 (white matrices 237.2 万 a minute at 30 min); the new wake fired 0 times there,
+so it costs nothing on a planet set whose supply is steady.
+- **Planets that are never frozen** (`FreezeExcludePlanets`): planet names as the game shows them (or planet ids),
+  comma-separated, e.g. `毕宿六 - 5号星, 103`; spaces, case and full-width commas do not matter. Works in every
+  `FreezeMode`; a frozen planet added to the list wakes at once, one taken off may freeze again.
+- **A planet frozen while short of supply re-measures once the supply is back** (`FreezeRecoverWake`, default on).
+  An input that was starved while measured (empty at least 2 % of the ticks, under 30 % full on average) and now stays
+  at least 90 % full for 2 x `FreezeRegimeTicks`, or an output that was blocked (full at least 2 % of the time, over
+  70 % full on average) and now stays under 10 %, wakes the planet (`Regime`, "supply recovered" / "demand rose").
+  Before, only slots that stayed low / high through every measured sample did this; with lumpy ship deliveries a
+  starved input never qualified, so a planet frozen while starved kept its low rate until `FreezeMaxTicks` (and with
+  1.3.2's backoff up to 4 x longer).
+
 ## Make FPS Great Again 1.3.2 (2026-12-07)
 Measured on the 112-planet save (37 white-matrix planets, same save, frozen state and lab conditions as the 1.3.0
 numbers): 5 - 30 min after loading the same as 1.3.0 (none of the changes below has acted yet then); 45 - 85 min:

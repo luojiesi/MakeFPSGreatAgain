@@ -64,6 +64,10 @@ namespace PlanetFreeze
         // balance) and not rising: frozen on their average ("noisy" planets: lumpy ship deliveries, proliferator swings).
         // 0 = off. Its quick refreeze uses the same tolerance.
         public double NoisyRelTol = 0;
+        // 1.3.3: an input that was starved while measured (empty >= RecoverShare of the ticks, low on average) and now stays
+        // nearly full, or an output that was blocked (full that often, high on average) and now stays nearly empty, for
+        // 2 x RegimeTicks: the planet was frozen at a rate its supply / demand no longer limits -> Regime wake (re-measure)
+        public bool RecoverWake = false;
 
         public FreezeOptions Clone() => (FreezeOptions)MemberwiseClone();
 
@@ -405,6 +409,43 @@ namespace PlanetFreeze
         }
         public int[] RegimeRun;                     // per slot: consecutive ticks the regime condition held
 
+        // ---- 1.3.3: starved / blocked while measured, recovered now (Opt.RecoverWake)
+        public const double RecoverShare = 0.02, RecoverAvgLow = 0.3, RecoverAvgHigh = 0.7, RecoverNowFull = 0.9, RecoverNowEmpty = 0.1;
+        public sbyte[] RecoverKind;                 // per slot: +1 input starved while measured, -1 output blocked, 0 none (null = not computed)
+        public int[] RecoverRun;
+        public string RecoverNote;                  // what the last recovery wake saw
+
+        void EnsureRecover()
+        {
+            if (RecoverKind != null) return;
+            int n = Layout.SlotCount;
+            RecoverKind = new sbyte[n]; RecoverRun = new int[n];
+            if (!Opt.RecoverWake || EffNum == null || LevelAvg == null || Beta == null || Sigma == null) return;
+            for (int s = 0; s < n; s++)
+            {
+                int max = Layout.Max[s];
+                if (max <= 0) continue;
+                if (EffNum[s] < 0 && Sigma[s] >= RecoverShare && LevelAvg[s] <= RecoverAvgLow * max) RecoverKind[s] = 1;
+                else if (EffNum[s] > 0 && Beta[s] >= RecoverShare && LevelAvg[s] >= RecoverAvgHigh * max) RecoverKind[s] = -1;
+            }
+        }
+
+        /// <summary>Per slot (not pooled): true once the recovered condition held 2 x RegimeTicks in a row.</summary>
+        bool RecoverCheck(int s, long count)
+        {
+            if (!Opt.RecoverWake) return false;
+            EnsureRecover();
+            int k = RecoverKind[s];
+            if (k == 0) return false;
+            int max = Layout.Max[s];
+            bool now = k > 0 ? count >= RecoverNowFull * max : count <= RecoverNowEmpty * max;
+            if (!now) { RecoverRun[s] = 0; return false; }
+            if (++RecoverRun[s] < 2 * Opt.RegimeTicks) return false;
+            RecoverNote = k > 0 ? $"input slot {s} (item {Layout.ItemId[s]}) was starved while measured (empty {Sigma[s]:P0} of the ticks, {LevelAvg[s]:0} on average) and is now full: supply recovered"
+                                : $"output slot {s} (item {Layout.ItemId[s]}) was blocked while measured (full {Beta[s]:P0} of the ticks, {LevelAvg[s]:0} on average) and is now empty: demand rose";
+            return true;
+        }
+
         /// <summary>
         /// Call after the current tick's sums were added to <see cref="Current"/>. Returns true when this tick closed a
         /// window and the last <c>StableWindows</c> windows agree (the caller then freezes).
@@ -648,6 +689,7 @@ namespace PlanetFreeze
             int k = Recent.Count;
             Den = (long)k * Window;
             RegimeRun = new int[Layout.SlotCount];
+            RecoverKind = null; RecoverRun = null; RecoverNote = null;   // 1.3.3: recomputed from the new windows
             int n = Layout.SlotCount, m = Layout.StationCount;
             NumCount = new long[n]; NumInc = new long[n]; AccCount = new long[n]; AccInc = new long[n];
             NumInCount = new long[n]; NumInInc = new long[n]; AccArr = new long[n];
@@ -764,6 +806,7 @@ namespace PlanetFreeze
             int max = Layout.Max[s];
             long slack = Slack[s];
             if ((applied < 0 && count < -slack) || (applied > 0 && count > (long)max + slack)) return WakeReason.Bounds;
+            if (RecoverCheck(s, count)) return WakeReason.Regime;
             // regime: the condition must hold RegimeTicks consecutive ticks (a single big ship load does not wake it)
             bool regime = max > 0 && ((Class[s] == SlotClass.Low && count * 2 > max) || (Class[s] == SlotClass.High && count * 2 < max));
             if (!regime) { RegimeRun[s] = 0; return null; }
