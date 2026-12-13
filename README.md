@@ -62,8 +62,12 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 3. **Frozen.** The planet is left out of the game's factory update. Every tick each station slot gets the measured
    average flow (per-item pools: a slot that runs dry or full hands its share to the planet's other slots), statistics
    are registered as measured, research is credited, ray receivers (optional) keep requesting their measured power.
+   Storage boxes and fluid tanks are treated like towers: every second each one gets the items it gained or lost at its
+   measured rate (stack sizes, automation limit, filters and proliferator points as in the game). Belts and machines
+   stand still.
 4. **Waking.** A slot running out of room or stock beyond a slack, a change of route / slot / building on the planet,
-   a technology that changes the planet's speed, the player arriving, Dark Fog landing or attacking, or simply
+   a technology that changes the planet's speed, the player arriving, Dark Fog landing or attacking, a box or tank that became full or empty, items taken out of a full
+   box from far away (remote storage mods, automatic refills; at most one such wake every `FreezeBoxWakeMinTicks`), or simply
    `FreezeMaxTicks` (30 game minutes) wakes the planet; it is simulated for real and measured again (a quick re-freeze
    after one matching window of the length it was frozen on, when the rates did not change and the output has not risen
    since). Each periodic re-measure that confirms the rates at once doubles the time to the next one, up to
@@ -101,6 +105,8 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeMaxTicksBackoff` | 4 | a periodic re-measure that confirms the frozen rates at once doubles the next interval, up to this x `FreezeMaxTicks` (1 = always `FreezeMaxTicks`) |
 | `Freeze / FreezeExcludePlanets` | (empty) | planets never frozen: names as the game shows them or planet ids, comma-separated |
 | `Freeze / FreezeRecoverWake` | true | a planet frozen while an input was starved (or an output blocked) re-measures once that input stays full (or the output empty) |
+| `Freeze / FreezeBoxes` | true | storage boxes and fluid tanks of frozen planets keep filling / emptying at their measured rate (off: they stand still, as before 1.4.0) |
+| `Freeze / FreezeBoxWakeMinTicks` | 18000 | a planet stays frozen at least this long (5 game minutes) before a box makes it re-measure |
 | `Freeze / FreezeNoisyRelTol` | 0.3 | planets whose windows still disagree at the longest window but agree within this share, are steady and not rising, freeze on their average (0 = off) |
 | `Freeze / FreezeDysonTol` | 100 | frozen ray-receiver planets wake when the sphere's response ratio changes by more than this share (100 = never; they re-measure at `FreezeMaxTicks`) |
 | `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 5 | measuring planets are simulated 1 tick in 5 from their first window (3 before 1.3.0) |

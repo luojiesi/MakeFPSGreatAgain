@@ -21,7 +21,7 @@ namespace PlanetFreeze
     public static class FreezeState
     {
         public const int Magic = 0x535A4650;   // "PFZS"
-        public const int Version = 10;   // 10 (1.2.0): launcher state (FactoryManager.WriteState, core IOVersion 10)
+        public const int Version = 11, OldestVersion = 10;   // 10 (1.2.0): launcher state (FactoryManager.WriteState, core IOVersion 10); 11 (1.4.0): boxes (a planet without boxes still restores from a version 10 file)
         public const int KeepFiles = 20;
 
         /// <summary>Config FreezeStateFile: write / read exactly this file (debug).</summary>
@@ -139,7 +139,7 @@ namespace PlanetFreeze
                 {
                     if (r.ReadInt32() != Magic) throw new InvalidDataException("not a PlanetFreeze state file");
                     int ver = r.ReadInt32();
-                    if (ver != Version) throw new InvalidDataException("version " + ver + " (expected " + Version + ")");
+                    if (ver < OldestVersion || ver > Version) throw new InvalidDataException("version " + ver + " (expected " + Version + ")");
                     long seed = r.ReadInt64();
                     fileTick = r.ReadInt64();
                     r.ReadInt32();

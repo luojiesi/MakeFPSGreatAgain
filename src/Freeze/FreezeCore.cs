@@ -15,9 +15,9 @@ namespace PlanetFreeze
     public enum FactoryMode { Normal, Measuring, Frozen, Shadow }
 
     /// <summary>Why a frozen factory went back to Measuring (or to Normal).</summary>
-    public enum WakeReason { Bounds = 0, Regime = 1, Local = 2, Layout = 3, Tech = 4, MaxTicks = 5, Config = 6, Throttle = 7, Dyson = 8, Bank = 9, Combat = 10 }
+    public enum WakeReason { Bounds = 0, Regime = 1, Local = 2, Layout = 3, Tech = 4, MaxTicks = 5, Config = 6, Throttle = 7, Dyson = 8, Bank = 9, Combat = 10, Box = 11 }
 
-    public static class WakeReasons { public const int Count = 11; }
+    public static class WakeReasons { public const int Count = 12; }
 
     public sealed class FreezeOptions
     {
@@ -68,6 +68,10 @@ namespace PlanetFreeze
         // nearly full, or an output that was blocked (full that often, high on average) and now stays nearly empty, for
         // 2 x RegimeTicks: the planet was frozen at a rate its supply / demand no longer limits -> Regime wake (re-measure)
         public bool RecoverWake = false;
+        // 1.4.0: storage boxes / tanks are measured and replayed like towers (FreezeBoxes.cs); a planet re-measures for a box at
+        // most once every BoxWakeMinTicks (a mall's boxes fill one after the other)
+        public bool Boxes = true;
+        public int BoxWakeMinTicks = 18000;
 
         public FreezeOptions Clone() => (FreezeOptions)MemberwiseClone();
 
@@ -99,6 +103,7 @@ namespace PlanetFreeze
             if (BalanceAbsPerMin < 0) BalanceAbsPerMin = 0;
             if (UnstableN > 1 && UnstableN % 2 == 0) UnstableN++;   // odd: timei & 3 (lab output) then reaches every class
             if (MaxTicks < WindowTicks) MaxTicks = WindowTicks;
+            if (BoxWakeMinTicks < 0) BoxWakeMinTicks = 0;
             if (MaxTicksBackoff < 1) MaxTicksBackoff = 1;
             if (MaxTicksBackoff > 16) MaxTicksBackoff = 16;
             if (NoisyRelTol < 0) NoisyRelTol = 0;
@@ -179,6 +184,8 @@ namespace PlanetFreeze
         /// <summary>1.2.0: sails the factory's EM-rail ejectors launched, per swarm orbit id (null = none); rockets its silos launched.</summary>
         public long[] Sails;
         public long Rockets;
+        /// <summary>1.4.0: change of the storage boxes / tanks in this window, per FreezeCore.BoxKey (null = none).</summary>
+        public Dictionary<long, long> BoxCount, BoxInc;
         public long Hash => Power[4];
 
         /// <summary>Sails launched to orbit <paramref name="orbit"/> in this window (0 outside the array).</summary>
@@ -253,6 +260,14 @@ namespace PlanetFreeze
                 ItemTotals.TryGetValue(item, out long v);
                 ItemTotals[item] = v + Count[s];
             }
+            // 1.4.0: boxes count like towers, in the stability test and in the mass balance
+            if (BoxCount != null)
+                foreach (var kv in BoxCount)
+                {
+                    int item = FreezeCore.BoxItem(kv.Key);
+                    ItemTotals.TryGetValue(item, out long v);
+                    ItemTotals[item] = v + kv.Value;
+                }
         }
     }
 
@@ -752,6 +767,7 @@ namespace PlanetFreeze
             if (NewHashOnly) NumPower[4] = Recent[Recent.Count - 1].Power[4] * k;   // Tech: the new tech's hash rate only
             MeasuredHash = NumPower[4];
             FreezeLaunches();   // 1.2.0: launch numerators (none for a factory without launches)
+            FreezeBoxes();      // 1.4.0: box / tank numerators (none for a factory without boxes)
             WindowsBalanced(Recent, out _);   // diagnostic only (BalanceWorst / BalanceOk); changes nothing frozen
         }
 

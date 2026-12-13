@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Make FPS Great Again";   // 1.3.1: was "Planet Freeze"; GUID, assembly, namespace and config kept
-        public const string VERSION = "1.3.3";
+        public const string VERSION = "1.4.0";
         public static Plugin instance;
         Harmony harmony;
 
@@ -68,6 +68,8 @@ namespace PlanetFreeze
             FreezeManager.SetExclude(FreezeExcludeEntry.Value);
             FreezeExcludeEntry.SettingChanged += (s, e) => FreezeManager.SetExclude(FreezeExcludeEntry.Value);
             FreezeRecoverWakeEntry = Config.Bind("Freeze", "FreezeRecoverWake", true, "1.3.3: a frozen planet re-measures when an input that was starved while measured (often empty, low on average) now stays nearly full, or an output that was blocked (often full) now stays nearly empty, for 2 x FreezeRegimeTicks: it was frozen at a rate its supply / demand no longer limits. 测量时缺料（或出货堵住）的星，冻结后料够了（或出货空了）就重新测量，不再一直按低产量跑。");
+            FreezeBoxesEntry = Config.Bind("Freeze", "FreezeBoxes", true, "1.4.0: storage boxes and fluid tanks of frozen planets keep filling / emptying at their measured rate, like the towers; a planet re-measures when a box is full or empty, or when somebody takes items out of a full box from far away. Off: boxes of frozen planets stand still (as before 1.4.0). 冻结的星球上，储物箱和储液罐按测到的速度继续增减；箱子满了、空了，或满箱被远程拿走东西时重新测量。");
+            FreezeBoxWakeMinEntry = Config.Bind("Freeze", "FreezeBoxWakeMinTicks", 18000, "With FreezeBoxes: a planet stays frozen at least this many ticks before a box makes it re-measure (default 18000 = 5 game minutes), so a mall whose boxes fill one after the other does not re-measure all the time.");
             FreezeWindowTicks = Config.Bind("Freeze", "FreezeWindowTicks", 3600, "Ticks per measuring window.");
             FreezeStableWindows = Config.Bind("Freeze", "FreezeStableWindows", 3, "Number of consecutive windows that must agree before a factory freezes (also the averaging length).");
             FreezeAbsTol = Config.Bind("Freeze", "FreezeAbsTol", 30, "Absolute tolerance (items per window, per item summed over all stations; also hash).");
@@ -153,7 +155,8 @@ namespace PlanetFreeze
         public ConfigEntry<int> FreezeMineEveryTicksEntry;
         public ConfigEntry<bool> FreezeCombatEntry;
         public ConfigEntry<string> FreezeExcludeEntry;
-        public ConfigEntry<bool> FreezeRecoverWakeEntry;
+        public ConfigEntry<bool> FreezeRecoverWakeEntry, FreezeBoxesEntry;
+        public ConfigEntry<int> FreezeBoxWakeMinEntry;
         public ConfigEntry<int> FreezeMaxTicksBackoff;
         public ConfigEntry<float> FreezeNoisyRelTol;
         public ConfigEntry<int> FreezeCombatHoldEntry;
@@ -205,6 +208,8 @@ namespace PlanetFreeze
                 MaxTicksBackoff = FreezeMaxTicksBackoff?.Value ?? 1,
                 NoisyRelTol = FreezeNoisyRelTol?.Value ?? 0f,
                 RecoverWake = FreezeRecoverWakeEntry?.Value ?? false,
+                Boxes = FreezeBoxesEntry?.Value ?? true,
+                BoxWakeMinTicks = FreezeBoxWakeMinEntry?.Value ?? 18000,
             };
             FreezeManager.Configure(FreezeModeEntry.Value, FreezePlanets.Value, o);
             Log.Info("PlanetFreeze: " + FreezeManager.OptionsText());
@@ -250,6 +255,8 @@ namespace PlanetFreeze
             if (FreezeMaxTicksBackoff != null) FreezeMaxTicksBackoff.Value = o.MaxTicksBackoff;
             if (FreezeNoisyRelTol != null) FreezeNoisyRelTol.Value = (float)o.NoisyRelTol;
             if (FreezeRecoverWakeEntry != null) FreezeRecoverWakeEntry.Value = o.RecoverWake;
+            if (FreezeBoxesEntry != null) FreezeBoxesEntry.Value = o.Boxes;
+            if (FreezeBoxWakeMinEntry != null) FreezeBoxWakeMinEntry.Value = o.BoxWakeMinTicks;
             if (FreezeShadowEntry != null) FreezeShadowEntry.Value = FreezeManager.Shadow;
             if (FreezeShadowVariants != null) FreezeShadowVariants.Value = string.Join(",", FreezeManager.ShadowVariantList.Select(ch => ch.ToString()).ToArray());
             FreezeStateFileEntry.Value = FreezeState.StateFile;

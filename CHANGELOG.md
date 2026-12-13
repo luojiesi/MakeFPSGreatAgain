@@ -1,3 +1,15 @@
+## Make FPS Great Again 1.4.0 (2026-12-13)
+Measured on the same 112-planet save as 1.3.3, both versions on the same night (2026-12-13, 30 min after loading each):
+51.6 steps a second with 1.4.0, 50.5 with 1.3.3 (same within noise); frozen share, frame rate and galaxy totals the same.
+On a frozen mall planet with 395 boxes every item fills at its fully simulated rate (e.g. 1621 a minute against 1623); with
+1.3.3 those boxes did not move for 30 minutes. Reading the boxes cost 2.3 s of main-thread time in 35 minutes.
+- **Storage boxes and fluid tanks of frozen planets keep filling and emptying** (`FreezeBoxes`, default on). Before, only
+  logistics stations moved on a frozen planet: a box that was still filling stopped (and filled at 1/5 speed while the planet
+  was measured), and a full box emptied from far away (remote storage mods, automatic refills of the logistics slots) was not
+  filled again until you landed there. Boxes and tanks are now measured and replayed like towers. A planet re-measures when a
+  box becomes full or empty, or when items are taken from a full box, at most once every `FreezeBoxWakeMinTicks` (5 game
+  minutes). Planets without boxes are not affected.
+
 ## Make FPS Great Again 1.3.3 (2026-12-10)
 Measured on the same 112-planet save and lab conditions as 1.3.2 (30 min after loading): steps a second, frozen share
 and galaxy totals the same as 1.3.2 (white matrices 237.2 万 a minute at 30 min); the new wake fired 0 times there,

@@ -133,6 +133,7 @@ namespace PlanetFreeze
                 if (SkipSnapshots) return;
                 snapshotsCleared = false;
                 Traversal(StationData.ActiveBegin, false);
+                if (Mode == FactoryMode.Measuring) Boxes?.BeginTick();   // 1.4.0
             }
         }
 
@@ -166,6 +167,7 @@ namespace PlanetFreeze
                     return;
                 }
                 Traversal(StationData.ActiveEnd, Index == UIstation.ViewFactoryIndex);
+                if (Mode == FactoryMode.Measuring) Boxes?.EndTick();   // 1.4.0
             }
             else if (Mode == FactoryMode.Frozen)
             {

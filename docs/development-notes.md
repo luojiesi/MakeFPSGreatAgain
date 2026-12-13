@@ -162,9 +162,27 @@ loading that save restores the planets that still match, the rest measure again.
 `RemeasureAll`, `Report`, `GetDiagnostics`, `ShadowReport`, `ShadowReset`, `StatDivisor`, `GetFactoryMode`,
 `WriteStateNow`. LiveControl script `FreezeRead` (actions read / set / shadow) uses them.
 
+## Storage boxes and tanks (1.4.0, `FreezeBoxes`)
+
+`FreezeBoxes.cs` (game side, `BoxSet`) and `FreezeBoxCore.cs` (rates, carry, state file). Unit = a box stack (bottom box and
+its `nextStorage` chain) or one tank; one flow per (unit, item), never pooled with the towers.
+
+- **Measuring**: boxes are read at the start (`StationBeforeTick`, main thread) and end (`StationAfterTick`) of every
+  simulated tick; only that difference counts, so what players and mods take between ticks stays out of the rate. The window
+  sums join `ItemTotals`: stability test and mass balance see boxes like towers. Slow measuring counts the last simulated
+  tick's change on skipped ticks and pays it into the boxes every 60 ticks (before 1.4.0 boxes filled at 1/5 speed).
+- **Frozen**: every 60 ticks (main thread, the game may tell an open storage window) `ticks x sum / den` with exact carry goes
+  through `StorageComponent.AddItem(useBan)` / `TakeItem`. Nothing is owed: what does not fit is dropped, as a full box blocks.
+- **Wake `Box`**: a flow that has not fitted for `FreezeRegimeTicks` (only if no window moved the box the other way, and not
+  after 3 such wakes in a row for the same box); any loss of a box at rest that was full; a nearly full box with a flow below
+  half; items put into an empty box; a changed automation limit. Not before the planet was frozen `FreezeBoxWakeMinTicks`.
+- State file version 11 (boxes appended). Version 10 files are still read; planets with boxes in them measure again.
+- Cost: `BoxSet.CostTicks` / `Scans`, last lines of `Report()`. Left out: battlefield analysis bases.
+- Until the wake, statistics still show the measured production of a box that has just become full.
+
 ## Limits
 
-- Inside a frozen planet only stations change: belts, boxes, tanks, buildings stay as they were; power is not
+- Inside a frozen planet only stations and, since 1.4.0 (`FreezeBoxes`, below), storage boxes and tanks change: belts and buildings stay as they were; power is not
   simulated (stations charge at the last satisfaction); a power shortage that starts while frozen is not seen.
 - Dark fog, turrets, shields on frozen planets; gas giants never freeze; EM-rail ejectors / silos only with `FreezeLaunchers`
   (not in shadow mode: a Shadow launcher planet is simulated, its launches are not modelled).

@@ -7,7 +7,7 @@ namespace PlanetFreeze
 {
     public sealed partial class FreezeCore
     {
-        public const int IOVersion = 10;  // 9 (1.0.1): arrival count / points per slot and window; 10 (1.2.0): launches
+        public const int IOVersion = 11, OldestIOVersion = 10;  // 9 (1.0.1): arrival count / points per slot and window; 10 (1.2.0): launches; 11 (1.4.0): boxes (appended)
 
         static void W(BinaryWriter w, long[] a) { w.Write(a?.Length ?? -1); if (a != null) foreach (long v in a) w.Write(v); }
         static void W(BinaryWriter w, int[] a) { w.Write(a?.Length ?? -1); if (a != null) foreach (int v in a) w.Write(v); }
@@ -63,13 +63,14 @@ namespace PlanetFreeze
                 W(w, r.InCount); W(w, r.InInc);
                 W(w, r.Sails); w.Write(r.Rockets);
             }
+            WriteBoxes(w);
         }
 
         /// <summary>Reads what <see cref="WriteFrozen"/> wrote; the options are the current ones (Den, numerators and carries are the stored ones).</summary>
         public static FreezeCore ReadFrozen(BinaryReader r, FreezeOptions opt)
         {
             int ver = r.ReadInt32();
-            if (ver != IOVersion) throw new InvalidDataException("core version " + ver);
+            if (ver < OldestIOVersion || ver > IOVersion) throw new InvalidDataException("core version " + ver);
             var l = new SlotLayout
             {
                 StationIds = RI(r), VeinCollector = RB(r), SlotStation = RI(r), StoreIndex = RI(r), ItemId = RI(r), Max = RI(r),
@@ -152,6 +153,8 @@ namespace PlanetFreeze
                     if (a == null || a.Length != l.SlotCount) throw new InvalidDataException("window slot arrays");
                 c.Recent.Add(w);
             }
+            c.FileVersion = ver;
+            if (ver >= 11) c.ReadBoxes(r);
             return c;
         }
 

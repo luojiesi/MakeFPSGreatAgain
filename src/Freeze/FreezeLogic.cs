@@ -96,6 +96,7 @@ namespace PlanetFreeze
 
                 case FactoryMode.Measuring:
                     if (!cand) { ToNormal(time); break; }
+                    if (sigDue) Boxes?.PayOwed();   // 1.4.0: slow measuring: what the skipped ticks would have moved
                     if (configChanged) { WindowMult = 1; SlowPeriod = 0; UnstableFails = 0; }
                     if (LayoutChanged != null) { LayoutChanged = null; PendingRestart = true; }
                     if (configChanged || PendingRestart || wakeRequest != null) { MeasureRestarts++; StartMeasuring(time); break; }
@@ -117,6 +118,7 @@ namespace PlanetFreeze
                             new WakeDetail { Note = isLocal ? "local planet" : lastFailCombat ? NotCandidateReason : lastFailBuildings ? "ejector / silo / ray receiver built" : "no longer a candidate" });
                         break;
                     }
+                    if (sigDue) BoxFrozenStep(time);   // 1.4.0
                     WakeReason? r = null;
                     int pending = Mode == FactoryMode.Shadow ? -1 : PendingWake;
                     string note = "";
@@ -137,6 +139,7 @@ namespace PlanetFreeze
                     else if (sigDue && LauncherChanged(out string lnote)) { r = WakeReason.Dyson; note = lnote; }
                     else if (time - ModeSince >= MaxTicksDeadline(Core.Opt.MaxTicks * (long)MaxTicksMult)) r = WakeReason.MaxTicks;
                     else if (sigDue && SignatureChanged()) { r = WakeReason.Layout; note = lastSigEjectors ? "ejector orbit setting changed" : "entity / prebuild / station signature changed"; }
+                    else if (boxWake != null && time - ModeSince >= Core.Opt.BoxWakeMinTicks) { r = WakeReason.Box; note = boxWake; }
                     if (r.HasValue)
                     {
                         var d = pending >= 0 && !configChanged ? PendingDetail : null;
@@ -372,6 +375,7 @@ namespace PlanetFreeze
             foreach (var kv in BankRefreezeRun) { w.Write(kv.Key); w.Write(kv.Value); }
             // 1.2.0 (state version 10): launchers
             w.Write(HasEjectors); w.Write(HasSilos); w.Write(sigEjectors); w.Write(orbitSigAtFreeze); w.Write(layerSigAtFreeze); w.Write(targetsAtFreeze); w.Write(rocketIndex);
+            w.Write(Boxes?.Pending(tick) ?? 0L);   // 1.4.0 (version 11)
         }
 
         /// <summary>Restores a frozen state written by <see cref="WriteState"/> if everything it was frozen under still holds.</summary>
@@ -396,6 +400,7 @@ namespace PlanetFreeze
                 var runs = new Dictionary<long, int>();
                 for (int i = 0; i < nb; i++) { long k = r.ReadInt64(); runs[k] = r.ReadInt32(); }
                 bool hasEj = r.ReadBoolean(), hasSi = r.ReadBoolean(); long sigEj = r.ReadInt64(), orbSig = r.ReadInt64(), laySig = r.ReadInt64(); bool targets = r.ReadBoolean(); int rIdx = r.ReadInt32();
+                long boxPending = core.FileVersion >= 11 ? r.ReadInt64() : 0;
                 if (planetId != factory.planetId) { why = "other planet"; return false; }
                 if (factory.entityCount != ent || factory.prebuildCount != pre) { why = $"entities {factory.entityCount}/{ent}, prebuilds {factory.prebuildCount}/{pre}"; return false; }
                 if (StationSignature(factory.transport) != st) { why = "station signature"; return false; }
@@ -423,7 +428,11 @@ namespace PlanetFreeze
                 core.MinedItems = minedSeen;
                 if (!core.WindowsBalanced(core.Recent, out string bwhy) && (core.LowFlowFreeze || core.Opt.BalanceGate))
                 { why = (core.LowFlowFreeze ? "low-flow freeze" : "freeze") + " not steady: " + bwhy; return false; }
+                var boxes = FreezeManager.Options.Boxes ? BoxSet.Create(factory) : null;
+                if (boxes != null && core.FileVersion < 11) { why = "written before boxes were measured"; return false; }
                 Core = core;
+                Boxes = boxes; boxWake = null; boxWakeKey = 0; boxWakeRun.Clear();
+                Boxes?.StartFrozen(core, time - boxPending, restored: true);
                 Mode = FactoryMode.Frozen;
                 ModeSince = time - 1 - frozenFor;
                 baseSigAtFreeze = bs; researchSigAtFreeze = rs; miningSigAtFreeze = ms; receiverSigAtFreeze = recs;
@@ -450,6 +459,8 @@ namespace PlanetFreeze
 
         void StartMeasuring(long time)
         {
+            SettleBoxes(time);
+            Boxes = FreezeManager.Options.Boxes ? BoxSet.Create(factory) : null;   // 1.4.0
             Core = new FreezeCore(BuildLayout(), FreezeManager.Options, WindowMult);
             Core.MinedItems = minedSeen;
             measEmptyRun = new long[Core.Layout.SlotCount];
@@ -470,6 +481,8 @@ namespace PlanetFreeze
 
         void ToNormal(long time)
         {
+            SettleBoxes(time);
+            Boxes = null;
             StopShadows();
             SlowPeriod = 0; UnstableFails = 0;
             Mode = FactoryMode.Normal;
@@ -482,6 +495,7 @@ namespace PlanetFreeze
 
         void DoFreeze(long time)
         {
+            SettleBoxes(time);
             SlowPeriod = 0; UnstableFails = 0;
             int[] items = new int[1];
             var pool = GameMain.data?.statistics?.production?.factoryStatPool;
@@ -508,6 +522,9 @@ namespace PlanetFreeze
             Mode = FactoryMode.Frozen;
             if (FreezeManager.Shadow) { Mode = FactoryMode.Shadow; StartShadows(); }   // simulated for real, the model runs alongside
             ModeSince = time;
+            boxWake = null; boxWakeKey = 0;
+            if (Mode == FactoryMode.Shadow) Boxes = null;   // simulated for real
+            else Boxes?.StartFrozen(Core, time);
             Freezes++;
             techAtFreeze = CurrentTech();
             ptsAtFreeze = FreezeManager.CurrentPts;
@@ -550,6 +567,9 @@ namespace PlanetFreeze
 
         void Wake(WakeReason reason, long time, bool toNormal, WakeDetail detail = null)
         {
+            SettleBoxes(time);   // 1.4.0: the averaged flow up to now
+            NoteBoxWake(reason);
+            Boxes = null;
             Wakes[(int)reason]++;
             LastWake = reason + " @" + time;
             lastWakeReason = reason;
@@ -770,6 +790,7 @@ namespace PlanetFreeze
             }
             TakeLaunches(cur);   // 1.2.0: what the ejectors / silos launched this tick (hooks; on idle ticks DysonIdleTick's replay)
             bool closing = core.TickInWindow == core.Window - 1;
+            if (Boxes != null) { Boxes.Add(idle); if (closing) Boxes.CloseWindow(cur); }   // 1.4.0
             bool armed = core.QuickRef != null;
             bool ended = core.EndTick();
             if (armed && core.QuickRef == null && core.QuickRefusedWhy != null) { QuickFailed++; LastQuickFail = core.QuickRefusedWhy; }

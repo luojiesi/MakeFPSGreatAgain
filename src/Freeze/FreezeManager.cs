@@ -59,6 +59,8 @@ namespace PlanetFreeze
         public int SlowPeriod, UnstableFails;
         /// <summary>The last few wakes, newest last (reason, tick, station, slot, item, count / max, rate, class).</summary>
         public List<string> LastWakes = new List<string>();
+        /// <summary>1.4.0: box stacks and tanks measured / replayed (0 = none); frozen: how many box flows move.</summary>
+        public int BoxUnits, BoxFlows;
         /// <summary>Measuring: the two worst comparisons of the last stability check (item, the two window sums, tolerance).</summary>
         public List<string> WorstItems = new List<string>();
     }
@@ -425,7 +427,9 @@ namespace PlanetFreeze
                 case "maxticksbackoff": o.MaxTicksBackoff = (int)value; break;
                 case "recoverwake": o.RecoverWake = value != 0; break;
                 case "noisyreltol": o.NoisyRelTol = value; break;
-                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate, MaxTicksBackoff, NoisyRelTol, RecoverWake)");
+                case "boxes": o.Boxes = value != 0; break;
+                case "boxwakeminticks": o.BoxWakeMinTicks = (int)value; break;
+                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate, MaxTicksBackoff, NoisyRelTol, RecoverWake, Boxes, BoxWakeMinTicks)");
             }
             Configure(Mode, PlanetsText, o);
             SyncConfig();
@@ -442,7 +446,7 @@ namespace PlanetFreeze
             $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} Launchers={Options.Launchers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +
             $"AdaptStep={Options.AdaptStep.ToString(CultureInfo.InvariantCulture)} AdaptTicks={Options.AdaptTicks} AdaptMax={Options.AdaptMax.ToString(CultureInfo.InvariantCulture)} AdaptWakeLow={Options.AdaptWakeLow.ToString(CultureInfo.InvariantCulture)} " +
-            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MaxTicksBackoff={Options.MaxTicksBackoff} NoisyRelTol={Options.NoisyRelTol.ToString(CultureInfo.InvariantCulture)} RecoverWake={Options.RecoverWake} ExcludePlanets=[{ExcludeText}] MineEveryTicks={MineEveryTicks} Shadow={Shadow} KeepCombatAwake={FreezeCombat.Enabled} CombatHoldTicks={FreezeCombat.HoldTicks}";
+            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MaxTicksBackoff={Options.MaxTicksBackoff} NoisyRelTol={Options.NoisyRelTol.ToString(CultureInfo.InvariantCulture)} RecoverWake={Options.RecoverWake} Boxes={Options.Boxes} BoxWakeMinTicks={Options.BoxWakeMinTicks} ExcludePlanets=[{ExcludeText}] MineEveryTicks={MineEveryTicks} Shadow={Shadow} KeepCombatAwake={FreezeCombat.Enabled} CombatHoldTicks={FreezeCombat.HoldTicks}";
 
         static void SyncConfig()
         {
@@ -499,6 +503,7 @@ namespace PlanetFreeze
                     HasReceivers = m.HasReceivers, RestoredFromFile = m.RestoredFromFile,
                     HasEjectors = m.HasEjectors, HasSilos = m.HasSilos, SailsReplayed = m.SailsReplayed, RocketsReplayed = m.RocketsReplayed,
                     LastWake = m.LastWake,
+                    BoxUnits = m.Boxes?.Units ?? 0, BoxFlows = m.Mode == FactoryMode.Frozen ? m.Core?.BoxKeys?.Length ?? 0 : 0,
                     EntityCount = SafeEntities(f),
                     InserterCount = SafeInserters(f),
                 };
@@ -636,6 +641,7 @@ namespace PlanetFreeze
                 foreach (var w in i.Wakes) if (w.Value > 0) sb.Append($" {w.Key}={w.Value}");
                 if (!string.IsNullOrEmpty(i.LastWake)) sb.Append($" (last {i.LastWake})");
                 sb.Append($"; entities {i.EntityCount}, sorters {i.InserterCount}");
+                if (i.BoxUnits > 0) sb.Append($"; boxes {i.BoxUnits}" + (i.Mode == "Frozen" ? $" ({i.BoxFlows} moving)" : ""));
                 if (!string.IsNullOrEmpty(i.BlockedPools)) sb.Append($"; pool blocked, not waking: {i.BlockedPools}");
                 if (i.Mode == "Measuring") sb.Append($"; window {i.WindowIndex} tick {i.TickInWindow} of {i.WindowTicks}, fails in a row {i.FailStreak} / {i.UnstableFails}" + (i.SlowPeriod > 1 ? $", slow 1 in {i.SlowPeriod}" : "") + (string.IsNullOrEmpty(i.LastUnstable) ? "" : $", not stable: {i.LastUnstable}") + (i.WorstItems.Count > 0 ? "; worst " + string.Join(", ", i.WorstItems.ToArray()) : ""));
                 if (i.Mode == "Frozen")
@@ -647,6 +653,7 @@ namespace PlanetFreeze
                 sb.AppendLine();
                 foreach (var w in i.LastWakes) sb.AppendLine("    wake " + w);
             }
+            if (BoxSet.Scans > 0) sb.AppendLine($"boxes: {BoxSet.Scans} reads, {BoxSet.CostTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0} ms in all");
             long activeSorters = 0; foreach (var i in diag) if (i.Mode != "Frozen") activeSorters += i.InserterCount;
             sb.AppendLine($"factories: {frozen} frozen, {measuring} measuring, {normal} normal; frozen share: ticks {tickShare:P1}, entities {entityShare:P1}, big planets since start {bigShare:P1}; active sorters {activeSorters}");
             return sb.ToString();

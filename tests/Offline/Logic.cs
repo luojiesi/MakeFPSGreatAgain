@@ -8,7 +8,7 @@ using System.Runtime.Serialization;
 using PlanetFreeze;
 
 /// <summary>Parts 1 and 2: the fork's logic, run against the publicized Assembly-CSharp (fake game objects).</summary>
-public static class Logic
+public static partial class Logic
 {
     static int pass, fail;
 
@@ -51,6 +51,8 @@ public static class Logic
         ExcludeList();
         RecoverWake(FreezeModel.C);
         RecoverWake(FreezeModel.H);
+        Boxes();
+        BoxBench();
         Throttle();
         WeightedShares();
         Relay();
@@ -361,6 +363,7 @@ public static class Logic
         public readonly Random Rnd = new Random(5);
         public long WarperReal;     // warpers used by "ships" while frozen
 
+        public Action<PlanetFactory, FactoryProductionStat, long> BoxWork;   // 1.4.0: what the planet moves in / out of its boxes
         public Action<PlanetFactory, long> Launch;   // 1.2.0: the factory's ejectors / silos (calls LaunchHooks as the transpilers do)
 
         public void Phase1(PlanetFactory f, FactoryProductionStat st, long t)
@@ -422,6 +425,7 @@ public static class Logic
 
         public void Phase2(PlanetFactory f, FactoryProductionStat st, long t)
         {
+            BoxWork?.Invoke(f, st, t);
             var s = St(f);
             int m = Math.Min(PatM[t % 3], Math.Max(0, s.storage[1].max - s.storage[1].count));   // a full slot blocks the belt
             s.storage[1].count += m; s.storage[1].inc += 4 * m; st.productRegister[Mx] += m;
